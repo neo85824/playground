@@ -1,0 +1,5 @@
+{
+  "name": "playground-shared",
+  "private": true,
+  "type": "module"
+}
