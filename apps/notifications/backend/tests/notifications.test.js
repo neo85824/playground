@@ -1,6 +1,7 @@
 process.env.DB_PATH = ':memory:';
-process.env.DISCORD_BOT_TOKEN = 'fake-token';
-process.env.DISCORD_CHANNEL_ID = 'fake-channel';
+
+const { fakeDiscord } = require('../../../../server/tests/support/fake-discord');
+const discord = fakeDiscord(); // no test may reach the real discord.com
 
 const request = require('supertest');
 const express = require('express');
@@ -17,6 +18,9 @@ app.use('/api/notifications', notificationRoutes);
 
 const FUTURE = new Date(Date.now() + 60 * 60 * 1000).toISOString();
 const FUTURE2 = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+
+beforeAll(() => discord.ready());
+afterAll(() => discord.close());
 
 // ─── Health ──────────────────────────────────────────────────────────────────
 
@@ -269,6 +273,7 @@ describe('POST /api/notifications/:id/fire', () => {
       message: 'Fire me',
       scheduled_at: FUTURE,
     });
+    discord.answer(401);
     const res = await request(app).post(`/api/notifications/${create.body.id}/fire`);
     expect(res.status).toBe(502);
     expect(res.body.error).toBeDefined();
