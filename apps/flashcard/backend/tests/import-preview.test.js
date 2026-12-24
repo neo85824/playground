@@ -9,7 +9,16 @@ const BIG5 = Buffer.from([...'word,translation\n'].map((c) => c.charCodeAt(0)).c
 const preview = (deck, content, fields = {}) => api.post(`/api/decks/${deck.id}/import/preview`).field(fields).attach('file', Buffer.from(content), 'a.csv');
 const send = (deck, content, fields = {}) => api.post(`/api/decks/${deck.id}/import`).field(fields).attach('file', Buffer.from(content), 'a.csv');
 const pairs = async (deck) => (await cardsOf(deck.id)).map((c) => [c.word, c.translation]);
-const uploads = () => fs.readdirSync(path.join(__dirname, '../uploads')).length;
+const uploads = () => fs.readdirSync(path.join(__dirname, '../uploads'));
+/** Files that appeared since `before` and stayed. Other test files share the folder and theirs soon go. */
+async function leftSince(before) {
+  let left;
+  for (const giveUp = Date.now() + 3000; ;) {
+    left = uploads().filter((file) => !before.includes(file));
+    if (!left.length || Date.now() > giveUp) return left;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
 
 beforeEach(clear);
 
@@ -72,8 +81,7 @@ test.each([['preview'], ['import']])('%s: refusals are sentences and the upload 
   expectError(await call(deck, 'PK\x03\x04\x14\x00\x00\x00'), 400);
   expectError(await call(deck, Buffer.alloc(6 * 1024 * 1024, 'a')), 413);
   expect(await pairs(deck)).toEqual([]);
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(uploads()).toBe(before);
+  expect(await leftSince(before)).toEqual([]);
 });
 
 test('preview needs a file or text', async () => {
