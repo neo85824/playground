@@ -7,8 +7,9 @@ import {
   fireNotification,
   reason,
 } from '../api/client';
-import { TIME_ZONE, describeRepeat, deviceIsElsewhere, parseStamp } from '@shared/js/time.js';
+import { describeRepeat, deviceIsElsewhere, parseStamp } from '@shared/js/time.js';
 import NotificationForm from '../components/NotificationForm';
+import { formatDate } from '../lib/formatDate';
 
 const STATUS_BADGE = {
   pending: 'bg-yellow-100 text-yellow-700',
@@ -22,15 +23,6 @@ const PRIORITY_COLOR = {
   1: 'text-orange-500 font-medium',
   2: 'text-red-500 font-semibold',
 };
-
-function formatDate(value) {
-  const d = parseStamp(value);
-  if (!d) return '-';
-  return d.toLocaleString('en-US', {
-    timeZone: TIME_ZONE,
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
-}
 
 const MAX_TRIES = 10; // after these the scheduler leaves a reminder without a next try alone
 
@@ -174,10 +166,11 @@ function Failure({ n }) {
 function NotificationRow({ n, busy, onEdit, onCancel, onFire }) {
   return (
     <div className="px-5 py-4">
-      <div className="flex items-start gap-4">
-        <div className="flex-1 min-w-0">
+      {/* On a phone the buttons go under the text, which then has the whole width. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
+        <div className="min-w-0 sm:flex-1">
           {n.title && <p className="text-xs font-medium text-gray-400 mb-0.5">{n.title}</p>}
-          <p className="text-sm font-medium text-gray-900 truncate">{n.message}</p>
+          <p className="text-sm font-medium text-gray-900 break-words line-clamp-3 sm:line-clamp-1">{n.message}</p>
           <div className="flex flex-wrap items-center gap-3 mt-1.5">
             <span className="text-xs text-gray-500">{formatDate(n.next_fire_at)}</span>
             <span className="text-xs text-gray-400">{describeRepeat(n.repeat_interval_min, n.next_fire_at)}</span>

@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { fromInputValue, toInputValue } from '@shared/js/time.js';
 import { reason } from '../api/client';
+import { formatDate } from '../lib/formatDate';
 
 const PRIORITY_OPTIONS = [
   { value: 0, label: 'Normal' },
@@ -20,12 +21,26 @@ const REPEAT_PRESETS = [
 const fieldsOf = (initial) => ({
   title: initial?.title || '',
   message: initial?.message || '',
-  // In Taipei time, whatever the device is set to. A new reminder starts a minute from now.
-  when: toInputValue(initial ? initial.scheduled_at : new Date(Date.now() + 60000)),
+  // In Taipei time, whatever the device is set to. A new reminder starts a minute from now. An existing one shows
+  // when it is sent next, which for a repeating one is no longer the time it started.
+  when: toInputValue(initial ? initial.next_fire_at : new Date(Date.now() + 60000)),
   repeat: !!initial?.repeat_interval_min,
   repeatMin: initial?.repeat_interval_min || 60,
   priority: initial?.priority ?? 0,
 });
+
+/**
+ * What saving a time that has passed will do, or null for a time still to come. A new reminder goes out at once.
+ * A repeating one that is being changed waits for its next turn, so `saveAs` is that turn.
+ */
+function passed(chosen, now, { repeatMin, isNew }) {
+  if (!chosen || chosen.getTime() > now) return null;
+  const step = Number.isInteger(repeatMin) && repeatMin >= 1 ? repeatMin * 60000 : 0;
+  if (!step) return { text: 'That time has passed: it will be sent at once.' };
+  const next = new Date(chosen.getTime() + (Math.floor((now - chosen.getTime()) / step) + 1) * step);
+  if (isNew) return { text: `That time has passed: it will be sent at once, and next on ${formatDate(next)}.` };
+  return { text: `That time has passed. The next turn is ${formatDate(next)}.`, saveAs: next };
+}
 
 export default function NotificationForm({ initial, onSubmit, onClose }) {
   const [start] = useState(() => fieldsOf(initial));
@@ -37,6 +52,18 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
   const [priority, setPriority] = useState(start.priority);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Only for a time that was chosen here: one nobody touched is not sent with an edit, and for a new reminder
+  // it means "now" however long the message took to type.
+  const passedAt = (at) => (scheduledAt === start.when ? null
+    : passed(fromInputValue(scheduledAt), at, { repeatMin: repeat ? repeatMin : null, isNew: !initial }));
+  const note = passedAt(now);
 
   // An edit sends only what was changed here: a field nobody touched keeps its stored value to the letter, such as
   // the seconds of a time that the date field does not show.
@@ -51,7 +78,10 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
     if (!initial || scheduledAt !== start.when) {
       const date = fromInputValue(scheduledAt);
       if (!date) return setError('Choose a date and time');
-      data.scheduled_at = date.toISOString();
+      const late = passedAt(Date.now());
+      // The moment may have passed only just now: say so first, and save on the next press.
+      if (late && late.text !== note?.text) return setNow(Date.now());
+      data.scheduled_at = (late?.saveAs ?? date).toISOString();
     }
     if (!initial || repeat !== start.repeat || (repeat && repeatMin !== start.repeatMin)) {
       if (repeat && !(Number.isInteger(repeatMin) && repeatMin >= 1)) {
@@ -115,6 +145,7 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
               onChange={e => setScheduledAt(e.target.value)}
               className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
+            {note && <p data-testid="past-note" role="status" className="mt-1.5 text-xs text-orange-600">{note.text}</p>}
           </div>
 
           <div>
@@ -124,7 +155,7 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
                 onClick={() => setRepeat(v => !v)}
                 className={`relative shrink-0 w-10 h-5 rounded-full overflow-hidden transition-colors ${repeat ? 'bg-blue-500' : 'bg-gray-200'}`}
               >
-                <span className={`absolute top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${repeat ? 'translate-x-5' : 'translate-x-0.5'}`} />
+                <span className={`absolute left-0 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${repeat ? 'translate-x-5' : 'translate-x-0.5'}`} />
               </button>
               <span className="text-sm font-medium text-gray-700">Repeat</span>
             </div>

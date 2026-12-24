@@ -35,6 +35,9 @@ class Notifications {
   startEdit(message) { return this.button(message, 'Edit').click(); }
   /** The value in the date and time field of the open form. */
   whenField() { return this.form.locator('input[type="datetime-local"]'); }
+  /** What the form says about a time that has passed. */
+  pastNote() { return this.form.getByTestId('past-note'); }
+  repeatSwitch() { return this.form.getByText('Repeat', { exact: true }).locator('xpath=preceding-sibling::button'); }
   saveButton() { return this.form.getByRole('button', { name: /^(Create|Save Changes|Saving\.\.\.)$/ }); }
 
   item(message) {
@@ -75,7 +78,7 @@ class Notifications {
   async setRepeat(minutes) {
     const custom = this.form.locator('input[type="number"]');
     if ((await custom.isVisible()) !== (minutes !== null)) {
-      await this.form.getByText('Repeat', { exact: true }).locator('xpath=preceding-sibling::button').click();
+      await this.repeatSwitch().click();
     }
     if (minutes === null) return;
     const preset = REPEAT_PRESETS[minutes];

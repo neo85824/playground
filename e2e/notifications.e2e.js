@@ -309,6 +309,127 @@ test.describe('a reminder that keeps failing', () => {
   });
 });
 
+test.describe('editing a repeating reminder that has already been sent', () => {
+  const DAY = 86_400_000;
+  /** Taipei wall time, `days` from today, as the date field writes it. */
+  const wall = (days, time) => `${new Date(Date.now() + 8 * 3600_000 + days * DAY).toISOString().slice(0, 10)}T${time}`;
+  /** A daily reminder first sent ten days ago, next due tomorrow at 08:00. */
+  const daily = (api, message) => api.storeNotification({
+    message, repeat_interval_min: 1440, scheduled_at: taipei(wall(-10, '08:00')), next_fire_at: taipei(wall(1, '08:00')),
+  });
+
+  test('shows the next time, so that changing only the clock stays in the future', async ({ notifications, api }) => {
+    const message = unique('next time');
+    daily(api, message);
+    await notifications.open();
+    await notifications.startEdit(message);
+    await expect(notifications.whenField()).toHaveValue(wall(1, '08:00'));
+
+    await notifications.fill({ when: wall(1, '09:30') });
+    await expect(notifications.pastNote()).toBeHidden();
+    await notifications.submit();
+    await notifications.expectFormClosed();
+    expect((await api.notification(message)).next_fire_at).toBe(taipei(wall(1, '09:30')));
+  });
+
+  test('for a time that has passed, says when the next turn is and saves that', async ({ notifications, api }) => {
+    const message = unique('past turn');
+    daily(api, message);
+    await notifications.open();
+    await notifications.startEdit(message);
+    await notifications.fill({ when: wall(-1, '07:00') });
+
+    // The next 07:00 in Taipei that is still to come.
+    const next = [0, 1].map((days) => taipei(wall(days, '07:00'))).find((at) => Date.parse(at) > Date.now());
+    const { day } = inTaipei(next);
+    await expect(notifications.pastNote()).toContainText(`${day}, 07:00`);
+    await notifications.submit();
+    await notifications.expectFormClosed();
+
+    expect((await api.notification(message)).next_fire_at).toBe(next);
+    expect(api.discordMessages().filter((m) => m.body.content.includes(message))).toEqual([]);
+  });
+
+  test('a time that has passed is announced as sending at once for a one-off', async ({ notifications, api }) => {
+    const message = unique('past one-off');
+    await api.addNotification({ message, when: wall(1, '10:00') });
+    await notifications.open();
+    await notifications.startEdit(message);
+    await expect(notifications.pastNote()).toBeHidden();
+    await notifications.fill({ when: wall(-1, '10:00') });
+    await expect(notifications.pastNote()).toContainText('sent at once');
+  });
+
+  test('a new repeating one with a time that has passed says it goes now, and when again', async ({ notifications, api }) => {
+    const message = unique('new past');
+    await notifications.open();
+    await notifications.startNew({ message, when: wall(-1, '07:00'), repeatMinutes: 1440 });
+    await expect(notifications.pastNote()).toContainText('sent at once');
+    await expect(notifications.pastNote()).toContainText('07:00');
+  });
+
+  test('a moment that passes while the form is open is announced before anything is saved', async ({ page, notifications, api }) => {
+    const message = unique('overtaken');
+    daily(api, message);
+    await page.clock.install({ time: new Date() });
+    await notifications.open();
+    await notifications.startEdit(message);
+    const soon = new Date(Date.now() + 8 * 3600_000 + 5 * 60_000).toISOString().slice(0, 16);
+    await notifications.fill({ when: soon });
+    await expect(notifications.pastNote()).toBeHidden();
+
+    await page.clock.setSystemTime(new Date(Date.now() + 10 * 60_000));
+    await notifications.submit();
+    await expect(notifications.pastNote()).toContainText('next');
+    await notifications.expectFormOpen();
+    expect((await api.notification(message)).next_fire_at).toBe(taipei(wall(1, '08:00')));
+
+    await notifications.submit(); // now that it has been said
+    await notifications.expectFormClosed();
+  });
+});
+
+test('a long message can be read, and the buttons stay usable', async ({ page, notifications, api, onPhone }) => {
+  const message = `${unique('long')} 請記得在下班之前把垃圾拿出去，然後順便去便利商店取貨，最後回家澆花。`;
+  await api.addNotification({ message, when: '2027-03-05T09:00' });
+  await notifications.open();
+  const text = notifications.item(message).locator('p').last();
+  const box = await text.boundingBox();
+  const edit = await notifications.button(message, 'Edit').boundingBox();
+  if (onPhone) {
+    expect(box.width).toBeGreaterThan(280); // the whole row, not what the buttons leave over
+    expect(edit.y).toBeGreaterThan(box.y + box.height - 1);
+    // Three lines at most, and nothing of this one is cut off.
+    expect(await text.evaluate((p) => [p.scrollHeight - p.clientHeight, p.clientHeight / parseFloat(getComputedStyle(p).lineHeight)]))
+      .toEqual([0, expect.any(Number)]);
+    expect(box.height).toBeGreaterThan(30);
+  } else {
+    expect(edit.x).toBeGreaterThan(box.x + box.width - 1);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  const endless = `${unique('endless')} ${'牛乳を買う。'.repeat(60)} ${'x'.repeat(200)}`;
+  await api.addNotification({ message: endless, when: '2027-03-05T10:00' });
+  await notifications.open();
+  const lines = await notifications.item(endless).locator('p').last()
+    .evaluate((p) => Math.round(p.clientHeight / parseFloat(getComputedStyle(p).lineHeight)));
+  expect(lines).toBe(onPhone ? 3 : 1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test('the repeat switch has its knob on the left when off', async ({ notifications }) => {
+  await notifications.open();
+  await notifications.startNew();
+  const knob = async () => {
+    const button = await notifications.repeatSwitch().boundingBox();
+    const dot = await notifications.repeatSwitch().locator('span').boundingBox();
+    return { left: Math.round(dot.x - button.x), right: Math.round(button.x + button.width - dot.x - dot.width) };
+  };
+  await expect.poll(knob).toEqual({ left: 2, right: 22 });
+  await notifications.repeatSwitch().click();
+  await expect.poll(knob).toEqual({ left: 20, right: 4 });
+});
+
 test('words the repeat rule', async ({ notifications, api }) => {
   const rules = [[undefined, 'Once'], [100, 'Every 1 h 40 min'], [1440, 'Every day at 08:00'], [10080, 'Every Friday at 08:00']];
   const rows = rules.map(([minutes, text]) => ({ message: unique('rule'), minutes, text }));
