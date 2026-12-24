@@ -19,7 +19,9 @@ class Deck {
     await expect(this.toolbar).toBeVisible();
   }
 
-  expectName(name) { return expect(this.page.locator('h1')).toHaveText(name); }
+  // By name: for a moment after a click the old screen, with its own h1 elements, is still up (React renders the new
+  // route in a transition), and a locator that matches two elements fails at once instead of waiting.
+  expectName(name) { return expect(this.page.getByRole('heading', { level: 1, name, exact: true })).toBeVisible(); }
   expectText(text) { return expect(this.page.getByText(text, { exact: true })).toBeVisible(); }
   goBack() { return this.page.getByRole('button', { name: /Back/ }).click(); }
 
