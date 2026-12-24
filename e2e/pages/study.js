@@ -10,7 +10,7 @@ class Study {
   }
 
   open(deckId) { return this.page.goto(`/flashcard/decks/${deckId}/${this.path}`); }
-  goBack() { return this.page.getByRole('button', { name: /Back/ }).click(); }
+  goBack() { return this.page.getByRole('button', { name: 'Close', exact: true }).click(); }
 
   /** The text on the side that faces the user. */
   async current() { return (await this.flipCard.getAttribute('aria-label')).replace(/^(Front|Back): /, ''); }
@@ -99,6 +99,9 @@ class LearnStudy extends Study {
 class ReviewStudy extends Study {
   constructor(page) { super(page, 'sr'); }
 
+  /** The round over all decks, where "Study N cards" leads. */
+  openAllDecks() { return this.page.goto('/flashcard/study'); }
+
   /** Turns the card over if needed and grades it: Again, Hard, Good or Easy. */
   gradeButton(grade) { return this.page.getByRole('button', { name: new RegExp(`\\d ?${grade}`) }); }
 
@@ -129,9 +132,9 @@ class ReviewStudy extends Study {
 class QuizStudy extends Study {
   constructor(page) {
     super(page, 'quiz');
-    this.options = page.locator('.grid-cols-2 button');
+    this.options = page.getByTestId('choices').getByRole('button');
     this.input = page.getByPlaceholder('Type the translation…');
-    this.prompt = page.getByText('Translate', { exact: true }).locator('xpath=following-sibling::p');
+    this.prompt = page.getByTestId('prompt');
   }
 
   /** The quiz moves on by itself after a pause; a fake clock lets next() skip it. */
@@ -177,12 +180,12 @@ class QuizStudy extends Study {
 
   /** The missed cards on the result screen: [[word, translation]]. */
   missed() {
-    return this.page.locator('.bg-red-50').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent)));
+    return this.page.getByTestId('missed-card').evaluateAll((rows) => rows.map((row) => [...row.children].map((cell) => cell.textContent)));
   }
 
   retry() { return this.page.getByRole('button', { name: 'Retry' }).click(); }
   saveAgain() { return this.page.getByRole('button', { name: 'Try saving again' }).click(); }
-  changeMode() { return this.page.getByRole('button', { name: /Change Mode/ }).click(); }
+  changeMode() { return this.page.getByRole('button', { name: 'Change mode' }).click(); }
 }
 
 module.exports = { CardStudy, LearnStudy, QuizStudy, ReviewStudy };

@@ -11,6 +11,7 @@ export default function App() {
     <BrowserRouter basename="/flashcard">
       <Routes>
         <Route path="/" element={<Home />} />
+        <Route path="/study" element={<SpacedRepetitionMode />} />
         <Route path="/decks/:id" element={<DeckView />} />
         <Route path="/decks/:id/cards" element={<CardMode />} />
         <Route path="/decks/:id/learn" element={<LearnMode />} />

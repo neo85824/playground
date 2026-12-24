@@ -52,7 +52,7 @@ export const reviewCard = (card, quality) => api.post(`/cards/${card.id}/review`
 export const undoReview = (before, graded) =>
   api.put(`/cards/${before.id}`, { ...scheduleOf(before), undo_review: true, graded }).then(r => r.data);
 export const getSummary = () => api.get('/study/summary').then(r => r.data);
-export const getQueue = () => api.get('/study/queue').then(r => r.data);
+export const getQueue = (params) => api.get('/study/queue', { params }).then(r => r.data);
 export const restoreCards = (cards) => api.post('/cards/restore', { cards }).then(r => r.data);
 export const getDueCards = (deckId) => api.get(`/decks/${deckId}/due`).then(r => r.data);
 export const exportDeckCSV = (deckId) => `/api/decks/${deckId}/export`;

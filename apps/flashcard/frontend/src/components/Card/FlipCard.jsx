@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
+import Side from '../Study/Side';
 
-export default function FlipCard({ word, translation, forceFlipped = false, onClick }) {
+/** A card as large as the screen allows. A tap, Space or Enter shows the other side under the first. */
+export default function FlipCard({ word, translation, forceFlipped = false, onClick, japanese }) {
   const [flipped, setFlipped] = useState(forceFlipped);
 
   useEffect(() => {
@@ -15,7 +17,7 @@ export default function FlipCard({ word, translation, forceFlipped = false, onCl
 
   return (
     <div
-      className="flip-card w-full h-72 cursor-pointer select-none"
+      className={flipped ? 'face flipped' : 'face'}
       onClick={handleClick}
       role="button"
       tabIndex={0}
@@ -26,16 +28,13 @@ export default function FlipCard({ word, translation, forceFlipped = false, onCl
       }}
       aria-label={flipped ? 'Back: ' + translation : 'Front: ' + word}
     >
-      <div className={`flip-card-inner h-full ${flipped ? 'flipped' : ''}`}>
-        <div className="flip-card-front rounded-2xl border-2 border-indigo-200 dark:border-indigo-700 bg-white dark:bg-gray-800 shadow-lg p-8">
-          <p className="text-3xl font-semibold text-gray-800 dark:text-gray-100 text-center">{word}</p>
-          <p className="mt-4 text-sm text-gray-400 dark:text-gray-500">click to reveal</p>
-        </div>
-        <div className="flip-card-back rounded-2xl border-2 border-emerald-200 dark:border-emerald-700 bg-emerald-50 dark:bg-emerald-900/20 shadow-lg p-8">
-          <p className="text-3xl font-semibold text-emerald-700 dark:text-emerald-400 text-center">{translation}</p>
-          <p className="mt-4 text-sm text-emerald-400 dark:text-emerald-600">click to flip back</p>
-        </div>
-      </div>
+      <Side text={word} japanese={japanese} />
+      {flipped && (
+        <span className="answer">
+          <Side text={translation} japanese={japanese} />
+        </span>
+      )}
+      <span className="hint">{flipped ? 'Tap to hide the answer' : 'Tap to see the answer'}</span>
     </div>
   );
 }

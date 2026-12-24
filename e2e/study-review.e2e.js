@@ -202,7 +202,7 @@ test('every button above the card stays on the screen', async ({ page, api, revi
   const deck = await api.addDeck({ name: unique('駅の日本語とコンビニ会話の復習'), cards: [['一', 'one'], ['二', 'two']] });
   await review.open(deck.id);
   await review.expectShown('一');
-  for (const name of [/Back/, /Undo/, /Restart/, /^A→B$/, /^Shuffle/]) {
+  for (const name of [/^Close$/, /Undo/, /Restart/, /^A→B$/, /^Shuffle/]) {
     await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
