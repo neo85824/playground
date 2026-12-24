@@ -1,63 +1,114 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   getNotifications,
+  getStatus,
   createNotification,
   updateNotification,
   cancelNotification,
+  restoreNotification,
   fireNotification,
   reason,
 } from '../api/client';
-import { describeRepeat, deviceIsElsewhere, parseStamp } from '@shared/js/time.js';
+import { dayDistance, deviceIsElsewhere, parseStamp, relative } from '@shared/js/time.js';
+import { splitPending } from '@shared/js/next.js';
 import NotificationForm from '../components/NotificationForm';
-import { formatDate } from '../lib/formatDate';
+import History from '../components/History';
+import Strip from '../components/Strip';
+import TopNav from '../components/TopNav';
+import { Next, Row } from '../components/Reminder';
+import { shortDay } from '../lib/when';
 
-const STATUS_BADGE = {
-  pending: 'bg-yellow-100 text-yellow-700',
-  sent: 'bg-green-100 text-green-700',
-  cancelled: 'bg-gray-100 text-gray-500',
-};
+const UNDO_SECONDS = 10;
+const FAILED_SHOWN = 2;
 
-const PRIORITY_LABEL = { 0: 'Normal', 1: 'High', 2: 'Emergency' };
-const PRIORITY_COLOR = {
-  0: 'text-gray-500',
-  1: 'text-orange-500 font-medium',
-  2: 'text-red-500 font-semibold',
-};
+/** Why nothing gets through, when it is more than one reminder's own trouble. */
+function banner(status, failed) {
+  const discord = status?.discord;
+  if (!discord) return null;
+  if (!discord.configured) return 'Discord is not set up, so nothing can be sent.';
+  if (failed.length || !discord.last_error_at) return null; // the failed reminders say it themselves
+  if (discord.last_ok_at && discord.last_ok_at >= discord.last_error_at) return null;
+  return `The last send to Discord failed: ${discord.last_error}.`;
+}
 
-const MAX_TRIES = 10; // after these the scheduler leaves a reminder without a next try alone
+function groupsOf(reminders, now) {
+  const groups = new Map();
+  for (const n of reminders) {
+    const date = parseStamp(n.next_fire_at);
+    const away = date ? dayDistance(date, now) : 2;
+    const name = away <= 0 ? 'Today' : away === 1 ? `Tomorrow, ${shortDay(date, now)}` : 'Later';
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(n);
+  }
+  return [...groups];
+}
 
 export default function Home() {
   const [notifications, setNotifications] = useState([]);
+  const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
-  const [showForm, setShowForm] = useState(false);
-  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(() => (new URLSearchParams(window.location.search).has('new') ? {} : null));
   const [busy, setBusy] = useState({}); // id -> 'send' or 'cancel' while that is running
+  const [resending, setResending] = useState(null);
+  const [tab, setTab] = useState('upcoming');
+  const [openId, setOpenId] = useState(null);
+  const [allFailed, setAllFailed] = useState(false);
+  const [toast, setToast] = useState(null); // { text, undo?, seconds }
+  const [sends, setSends] = useState(0);
+  const [now, setNow] = useState(() => new Date());
+  const request = useRef(0);
 
   const load = useCallback(async () => {
+    const mine = ++request.current;
+    getStatus().then(setStatus, () => {});
     try {
       const data = await getNotifications();
+      if (mine !== request.current) return;
       setNotifications(data);
+      setNow(new Date());
       setLoaded(true);
       setLoadError('');
     } catch (e) {
-      setLoadError(reason(e));
+      if (mine === request.current) setLoadError(reason(e));
     } finally {
-      setLoading(false);
+      if (mine === request.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
-  async function handleCreate(data) {
-    await createNotification(data);
-    load();
-  }
+  // The countdown moves by itself, and what the server has sent since shows up without a reload.
+  useEffect(() => {
+    const tick = setInterval(() => setNow(new Date()), 10000);
+    const poll = setInterval(() => { if (!document.hidden) load(); }, 30000);
+    const back = () => { if (!document.hidden) load(); };
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      clearInterval(tick);
+      clearInterval(poll);
+      document.removeEventListener('visibilitychange', back);
+    };
+  }, [load]);
 
-  async function handleEdit(data) {
-    await updateNotification(editing.id, data);
-    setEditing(null);
+  // "/notifications/?new=1" opens the form once; a reload should not open it again.
+  useEffect(() => {
+    if (window.location.search) window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(toast.seconds > 1 ? { ...toast, seconds: toast.seconds - 1 } : null), 1000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const say = (text, undo) => setToast({ text, undo, seconds: undo ? UNDO_SECONDS : 4 });
+
+  async function save(data) {
+    if (form.initial) await updateNotification(form.initial.id, data);
+    else await createNotification(data);
+    say(form.initial ? 'Changes saved.' : 'Reminder saved.');
     load();
   }
 
@@ -68,151 +119,165 @@ export default function Home() {
 
   async function run(id, what, action, failed) {
     setBusy(all => ({ ...all, [id]: what }));
+    let done = false;
     try {
       await action(id);
+      done = true;
     } catch (e) {
       alert(`${failed}: ${reason(e)}`);
     } finally {
       await load();
       setBusy(({ [id]: _, ...others }) => others);
     }
+    return done;
   }
 
-  function handleCancel(id) {
-    if (!confirm('Cancel this notification?')) return;
-    run(id, 'cancel', cancelNotification, 'Failed to cancel');
+  async function cancel(n) {
+    if (!confirm('Cancel this reminder?')) return;
+    if (await run(n.id, 'cancel', cancelNotification, 'Failed to cancel')) say(`Cancelled “${n.title || n.message}”`, n);
   }
 
-  const handleFire = (id) => run(id, 'send', fireNotification, 'Failed to send');
+  async function send(n) {
+    if (await run(n.id, 'send', fireNotification, 'Failed to send')) {
+      say('Sent.');
+      setSends((count) => count + 1);
+    }
+  }
+
+  async function undo(n) {
+    setToast(null);
+    try {
+      await restoreNotification(n.id);
+      say('Brought back.');
+    } catch (e) {
+      // Its time went by while it was cancelled: it needs a new one.
+      if (e.response?.data?.code === 'time_passed') setForm({ initial: n, newTime: true });
+      else alert(`Could not bring it back: ${reason(e)}`);
+    }
+    load();
+  }
+
+  /** Sends what the history line shows: the reminder itself while it still says that, otherwise a copy. */
+  async function sendAgain(item) {
+    setResending(item.id);
+    try {
+      const same = notifications.find((n) => n.id === item.notification_id);
+      let id = same && same.message === item.message && (same.title || null) === (item.title || null) ? same.id : null;
+      if (id === null) {
+        const copy = await createNotification({
+          title: item.title, message: item.message, priority: item.priority, scheduled_at: new Date().toISOString(),
+        });
+        id = copy.id;
+      }
+      await fireNotification(id);
+      say('Sent again.');
+    } catch (e) {
+      alert(`Failed to send: ${reason(e)}`);
+    } finally {
+      await load();
+      setResending(null);
+      setSends((count) => count + 1);
+    }
+  }
 
   const pending = notifications.filter(n => n.status === 'pending');
+  const { failed, upcoming } = splitPending(pending);
+  const [next, ...rest] = upcoming;
+  const warning = banner(status, failed);
+  const actions = (n) => ({
+    busy: busy[n.id],
+    onSend: () => send(n),
+    onEdit: () => setForm({ initial: n }),
+    onCancel: () => cancel(n),
+  });
+  const row = (n, hidden) => (
+    <Row key={n.id} n={n} now={now} hidden={hidden === true} open={openId === n.id} onToggle={() => setOpenId(openId === n.id ? null : n.id)} {...actions(n)} />
+  );
+  const empty = loaded && !pending.length;
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <div className="max-w-4xl mx-auto px-4 py-8">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Notifications</h1>
-            <p className="text-sm text-gray-500 mt-0.5">
-              Scheduled pushes to Discord{deviceIsElsewhere() && ' · times are Taipei time'}
-            </p>
-          </div>
-          <button
-            onClick={() => setShowForm(true)}
-            className="px-4 py-2 bg-blue-500 text-white text-sm font-medium rounded-lg hover:bg-blue-600 transition-colors"
-          >
-            + New Notification
-          </button>
-        </div>
-
+    <div className="app reminders">
+      <TopNav />
+      <main>
+        <h1 className="sr">Reminders</h1>
+        {warning && <p className="banner" role="status">{warning}</p>}
+        {deviceIsElsewhere() && <p className="zone">Times are Taipei time.</p>}
         {!loading && loadError && (
-          <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-red-50 px-5 py-4 text-sm text-red-600">
+          <div role="alert" className="line alert">
             <span>Could not load the reminders. {loadError}</span>
-            <button onClick={retry} className="shrink-0 px-3 py-1 rounded-lg bg-white font-medium border border-red-200">Retry</button>
+            <button type="button" onClick={retry} className="btn">Retry</button>
           </div>
         )}
 
         {loading ? (
-          <div className="text-center py-16 text-gray-400">Loading...</div>
-        ) : !loaded ? null : pending.length === 0 ? (
-          <div className="text-center py-16 text-gray-400">
-            <p className="text-lg">{notifications.length ? 'Nothing scheduled' : 'No notifications yet'}</p>
-            <p className="text-sm mt-1">Create one to get started</p>
-          </div>
-        ) : (
-          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 divide-y divide-gray-50">
-            {pending.map(n => (
-              <NotificationRow
-                key={n.id}
-                n={n}
-                busy={busy[n.id]}
-                onEdit={() => setEditing(n)}
-                onCancel={() => handleCancel(n.id)}
-                onFire={() => handleFire(n.id)}
-              />
-            ))}
+          <p className="state">Loading...</p>
+        ) : !loaded ? null : (
+          <div className="split">
+            <div className="split-side">
+              {next ? (
+                <Next n={next} now={now} until={relative(next.next_fire_at, now)} {...actions(next)} />
+              ) : (
+                <div className="state">
+                  <h2>{notifications.length ? (failed.length ? 'Nothing else scheduled' : 'Nothing scheduled') : 'No notifications yet'}</h2>
+                  <p>Reminders are sent to Discord at the time you give.</p>
+                </div>
+              )}
+              {!empty && <Strip reminders={pending} now={now} />}
+            </div>
+
+            <div className="split-main">
+              <div className="tabsel" role="tablist" aria-label="Reminders">
+                <button type="button" role="tab" aria-selected={tab === 'upcoming'} onClick={() => setTab('upcoming')}>Upcoming {pending.length}</button>
+                <button type="button" role="tab" aria-selected={tab === 'history'} onClick={() => setTab('history')}>History</button>
+              </div>
+
+              {tab === 'history' ? (
+                <History stamp={sends} busy={resending} onSendAgain={sendAgain} />
+              ) : (
+                <>
+                  {failed.length > 0 && (
+                    <section className="fail">
+                      <h2>Not delivered</h2>
+                      <ul>
+                        {failed.map((n, i) => row(n, !allFailed && i >= FAILED_SHOWN))}
+                      </ul>
+                      {!allFailed && failed.length > FAILED_SHOWN && (
+                        <button type="button" className="btn wide" onClick={() => setAllFailed(true)}>
+                          Show {failed.length - FAILED_SHOWN} more not delivered
+                        </button>
+                      )}
+                    </section>
+                  )}
+                  {groupsOf(rest, now).map(([name, list]) => (
+                    <section key={name}>
+                      <h2 className="sec">{name}</h2>
+                      <ul>{list.map(row)}</ul>
+                    </section>
+                  ))}
+                  {!rest.length && !failed.length && (
+                    <p className="state">{next ? 'Nothing after this one.' : 'Nothing coming up.'}</p>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         )}
-      </div>
+      </main>
 
-      {showForm && (
-        <NotificationForm onSubmit={handleCreate} onClose={() => setShowForm(false)} />
-      )}
-      {editing && (
-        <NotificationForm initial={editing} onSubmit={handleEdit} onClose={() => setEditing(null)} />
-      )}
-    </div>
-  );
-}
-
-/** Why the last delivery failed, how often it was tried, and when it is tried again. */
-function Failure({ n }) {
-  // Tries counted for an earlier time (an older version changed it) say nothing about this one.
-  const tries = n.retry_for === n.next_fire_at ? n.attempts : 0;
-  const next = (tries && n.retry_at) || n.next_fire_at;
-  return (
-    <div data-testid="failure" className="mt-2 text-xs text-red-600 break-words">
-      <div>Last send failed: {n.last_error}.</div>
-      <div>
-        {tries > 0 && `Tries: ${tries}. `}
-        {tries >= MAX_TRIES && !n.retry_at
-          ? 'Not trying again: change the text or press Send now.'
-          : `Next try: ${parseStamp(next) <= new Date() ? 'within a minute' : formatDate(next)}.`}
-      </div>
-    </div>
-  );
-}
-
-function NotificationRow({ n, busy, onEdit, onCancel, onFire }) {
-  return (
-    <div className="px-5 py-4">
-      {/* On a phone the buttons go under the text, which then has the whole width. */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
-        <div className="min-w-0 sm:flex-1">
-          {n.title && <p className="text-xs font-medium text-gray-400 mb-0.5">{n.title}</p>}
-          <p className="text-sm font-medium text-gray-900 break-words line-clamp-3 sm:line-clamp-1">{n.message}</p>
-          <div className="flex flex-wrap items-center gap-3 mt-1.5">
-            <span className="text-xs text-gray-500">{formatDate(n.next_fire_at)}</span>
-            <span className="text-xs text-gray-400">{describeRepeat(n.repeat_interval_min, n.next_fire_at)}</span>
-            <span className={`text-xs ${PRIORITY_COLOR[n.priority]}`}>{PRIORITY_LABEL[n.priority]}</span>
-            {n.last_sent_at && (
-              <span className="text-xs text-gray-400">Last sent {formatDate(n.last_sent_at)}</span>
-            )}
-          </div>
+      {toast && (
+        <div className="toast" role="status" data-testid="toast">
+          <span>{toast.text}</span>
+          {toast.undo && <button type="button" onClick={() => undo(toast.undo)}>Undo ({toast.seconds} s)</button>}
         </div>
+      )}
 
-        <div className="flex items-center gap-2 shrink-0">
-          <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATUS_BADGE[n.status]}`}>
-            {n.status}
-          </span>
-          <button
-            onClick={onFire}
-            disabled={!!busy}
-            title="Send now"
-            className="text-xs px-2.5 py-1 rounded-lg bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-50 transition-colors"
-          >
-            {busy === 'send' ? '...' : 'Send now'}
-          </button>
-          {onEdit && (
-            <button
-              onClick={onEdit}
-              className="text-xs px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
-            >
-              Edit
-            </button>
-          )}
-          {onCancel && (
-            <button
-              onClick={onCancel}
-              disabled={!!busy}
-              className="text-xs px-2.5 py-1 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 disabled:opacity-50 transition-colors"
-            >
-              {busy === 'cancel' ? '...' : 'Cancel'}
-            </button>
-          )}
-        </div>
+      <div className="bar">
+        <button type="button" className="go" onClick={() => setForm({})}>+ New reminder</button>
       </div>
-      {n.last_error && <Failure n={n} />}
+
+      {form && (
+        <NotificationForm initial={form.initial} newTime={form.newTime} onSubmit={save} onClose={() => setForm(null)} />
+      )}
     </div>
   );
 }

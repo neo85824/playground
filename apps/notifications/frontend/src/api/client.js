@@ -16,4 +16,11 @@ export const updateNotification = (id, data) => api.patch(`/notifications/${id}`
 
 export const cancelNotification = (id) => api.delete(`/notifications/${id}`).then(r => r.data);
 
+/** Takes a cancellation back. With no time given it goes on as before. */
+export const restoreNotification = (id) => api.post(`/notifications/${id}/restore`).then(r => r.data);
+
 export const fireNotification = (id) => api.post(`/notifications/${id}/fire`).then(r => r.data);
+
+export const getStatus = () => api.get('/notifications/status', { timeout: 15000 }).then(r => r.data);
+
+export const getHistory = (before) => api.get('/notifications/history', { params: { before }, timeout: 15000 }).then(r => r.data);

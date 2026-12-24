@@ -17,13 +17,13 @@ const REPEAT_PRESETS = [
   { label: 'Daily', value: 1440 },
 ];
 
-/** What the form shows when it opens. */
-const fieldsOf = (initial) => ({
+/** What the form shows when it opens. With `newTime` the old time has gone by and a later one is offered. */
+const fieldsOf = (initial, newTime) => ({
   title: initial?.title || '',
   message: initial?.message || '',
   // In Taipei time, whatever the device is set to. A new reminder starts a minute from now. An existing one shows
   // when it is sent next, which for a repeating one is no longer the time it started.
-  when: toInputValue(initial ? initial.next_fire_at : new Date(Date.now() + 60000)),
+  when: toInputValue(initial && !newTime ? initial.next_fire_at : new Date(Date.now() + (newTime ? 3600000 : 60000))),
   repeat: !!initial?.repeat_interval_min,
   repeatMin: initial?.repeat_interval_min || 60,
   priority: initial?.priority ?? 0,
@@ -42,8 +42,8 @@ function passed(chosen, now, { repeatMin, isNew }) {
   return { text: `That time has passed. The next turn is ${formatDate(next)}.`, saveAs: next };
 }
 
-export default function NotificationForm({ initial, onSubmit, onClose }) {
-  const [start] = useState(() => fieldsOf(initial));
+export default function NotificationForm({ initial, newTime = false, onSubmit, onClose }) {
+  const [start] = useState(() => fieldsOf(initial, newTime));
   const [title, setTitle] = useState(start.title);
   const [message, setMessage] = useState(start.message);
   const [scheduledAt, setScheduledAt] = useState(start.when);
@@ -75,7 +75,7 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
       if (!message.trim()) return setError('Message is required');
       data.message = message.trim();
     }
-    if (!initial || scheduledAt !== start.when) {
+    if (!initial || newTime || scheduledAt !== start.when) {
       const date = fromInputValue(scheduledAt);
       if (!date) return setError('Choose a date and time');
       const late = passedAt(Date.now());
@@ -104,127 +104,78 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
     }
   }
 
+  useEffect(() => {
+    const close = (event) => { if (event.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, [onClose]);
+
+  const choice = (chosen, label, choose) => (
+    <button key={label} type="button" className="btn" aria-pressed={chosen} onClick={choose}>{label}</button>
+  );
+
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-          <h2 className="text-lg font-semibold text-gray-900">
-            {initial ? 'Edit Notification' : 'New Notification'}
-          </h2>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
+    <div className="editor scrim">
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={initial ? 'Edit reminder' : 'New reminder'}>
+        <div className="sheet-head">
+          <h2>{initial ? 'Edit reminder' : 'New reminder'}</h2>
         </div>
 
-        <form onSubmit={handleSubmit} noValidate className="px-6 py-5 space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Title <span className="text-gray-400 font-normal">(optional)</span></label>
-            <input
-              type="text"
-              value={title}
-              onChange={e => setTitle(e.target.value)}
-              placeholder="e.g. Meeting reminder"
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
+        <form onSubmit={handleSubmit} noValidate>
+          <div className="fields">
+            {newTime && <p className="warn">Its time has passed. Choose a new one to bring it back.</p>}
+            <label>
+              <span className="label">Message</span>
+              <textarea className="input" value={message} onChange={e => setMessage(e.target.value)}
+                placeholder="What should the notification say?" rows={3} />
+            </label>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Message <span className="text-red-500">*</span></label>
-            <textarea
-              value={message}
-              onChange={e => setMessage(e.target.value)}
-              placeholder="What should the notification say?"
-              rows={3}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
-            />
-          </div>
+            <div>
+              <label>
+                <span className="label">When (Taipei time)</span>
+                <input type="datetime-local" className="input" value={scheduledAt} onChange={e => setScheduledAt(e.target.value)} />
+              </label>
+              {note && <p data-testid="past-note" role="status" className="warn">{note.text}</p>}
+            </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Date & Time <span className="text-gray-400 font-normal">(Taipei time)</span></label>
-            <input
-              type="datetime-local"
-              value={scheduledAt}
-              onChange={e => setScheduledAt(e.target.value)}
-              className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-            {note && <p data-testid="past-note" role="status" className="mt-1.5 text-xs text-orange-600">{note.text}</p>}
-          </div>
-
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <button
-                type="button"
-                onClick={() => setRepeat(v => !v)}
-                className={`relative shrink-0 w-10 h-5 rounded-full overflow-hidden transition-colors ${repeat ? 'bg-blue-500' : 'bg-gray-200'}`}
-              >
-                <span className={`absolute left-0 top-0.5 w-4 h-4 bg-white rounded-full shadow transition-transform ${repeat ? 'translate-x-5' : 'translate-x-0.5'}`} />
+            <div>
+              <button type="button" role="switch" aria-checked={repeat} className="switch" onClick={() => setRepeat(v => !v)}>
+                <i className="track" data-testid="repeat-track"><span /></i>
+                Repeat
               </button>
-              <span className="text-sm font-medium text-gray-700">Repeat</span>
+              {repeat && (
+                <>
+                  <div className="btns">
+                    {REPEAT_PRESETS.map(p => choice(repeatMin === p.value, p.label, () => setRepeatMin(p.value)))}
+                  </div>
+                  <label className="every">
+                    Every
+                    <input type="number" min={1} className="input" value={repeatMin} onChange={e => setRepeatMin(Number(e.target.value))} />
+                    minutes
+                  </label>
+                </>
+              )}
             </div>
-            {repeat && (
-              <div className="space-y-2">
-                <div className="flex gap-2 flex-wrap">
-                  {REPEAT_PRESETS.map(p => (
-                    <button
-                      key={p.value}
-                      type="button"
-                      onClick={() => setRepeatMin(p.value)}
-                      className={`px-3 py-1 rounded-lg text-xs font-medium border transition-colors ${repeatMin === p.value ? 'bg-blue-500 text-white border-blue-500' : 'bg-white text-gray-600 border-gray-200 hover:border-blue-300'}`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    min={1}
-                    value={repeatMin}
-                    onChange={e => setRepeatMin(Number(e.target.value))}
-                    className="w-20 border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                  <span className="text-sm text-gray-500">minutes</span>
-                </div>
+
+            <div>
+              <span className="label">Priority</span>
+              <div className="btns even">
+                {PRIORITY_OPTIONS.map(opt => choice(priority === opt.value, opt.label, () => setPriority(opt.value)))}
               </div>
-            )}
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Priority</label>
-            <div className="flex gap-2">
-              {PRIORITY_OPTIONS.map(opt => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setPriority(opt.value)}
-                  className={`flex-1 py-2 rounded-lg text-xs font-medium border transition-colors ${
-                    priority === opt.value
-                      ? opt.value === 2 ? 'bg-red-500 text-white border-red-500'
-                        : opt.value === 1 ? 'bg-orange-400 text-white border-orange-400'
-                        : 'bg-blue-500 text-white border-blue-500'
-                      : 'bg-white text-gray-600 border-gray-200 hover:border-gray-300'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
             </div>
+
+            <label>
+              <span className="label">Title (optional)</span>
+              <input type="text" className="input" value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Meeting reminder" />
+            </label>
+
+            {error && <p className="alert" role="alert">{error}</p>}
           </div>
 
-          {error && <p className="text-sm text-red-500">{error}</p>}
-
-          <div className="flex gap-3 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 py-2 rounded-lg border border-gray-200 text-sm font-medium text-gray-600 hover:bg-gray-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={loading}
-              className="flex-1 py-2 rounded-lg bg-blue-500 text-white text-sm font-medium hover:bg-blue-600 disabled:opacity-50"
-            >
-              {loading ? 'Saving...' : initial ? 'Save Changes' : 'Create'}
+          <div className="bar">
+            <button type="button" onClick={onClose}>Close</button>
+            <button type="submit" className="go" disabled={loading}>
+              {loading ? 'Saving…' : initial ? 'Save changes' : 'Save reminder'}
             </button>
           </div>
         </form>

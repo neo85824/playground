@@ -281,7 +281,7 @@ test.describe('a reminder that keeps failing', () => {
     const failure = notifications.failure(message);
     await expect(failure).toContainText('Discord had a problem (error 503)');
     await expect(failure).toContainText('Tries: 6');
-    await expect(failure).toContainText('Next try: Jan 15, 10:30 AM');
+    await expect(failure).toContainText('Next try: Jan 15, 10:30');
   });
 
   test('says when no further try will be made', async ({ notifications, api }) => {
@@ -297,7 +297,7 @@ test.describe('a reminder that keeps failing', () => {
     api.storeNotification({ message, repeat_interval_min: 1440, next_fire_at: '2027-01-16T00:00:00Z', last_error: 'Could not reach Discord' });
     await notifications.open();
     await expect(notifications.failure(message)).toContainText('Could not reach Discord');
-    await expect(notifications.failure(message)).toContainText('Next try: Jan 16, 08:00 AM');
+    await expect(notifications.failure(message)).toContainText('Next try: Jan 16, 08:00');
     await expect(notifications.failure(message)).not.toContainText('Tries');
   });
 
@@ -394,6 +394,7 @@ test('a long message can be read, and the buttons stay usable', async ({ page, n
   await api.addNotification({ message, when: '2027-03-05T09:00' });
   await notifications.open();
   const text = notifications.item(message).locator('p').last();
+  await notifications.choose(message);
   const box = await text.boundingBox();
   const edit = await notifications.button(message, 'Edit').boundingBox();
   if (onPhone) {
@@ -471,6 +472,7 @@ test.describe('while something is running, and when it fails', () => {
     await api.addNotification({ message: other, when: '2027-02-08T11:00' });
     await notifications.open();
     const held = await hold(page, '**/api/notifications/*/fire', 'POST');
+    await notifications.choose(message);
     await notifications.button(message, /Send now|\.\.\./).first().click();
     await expect(notifications.item(message).locator('button:disabled')).toHaveCount(2);
     await expect(notifications.item(other).locator('button:disabled')).toHaveCount(0);
