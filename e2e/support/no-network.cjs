@@ -3,7 +3,7 @@
  *
  *  - Calls to discord.com go to a fake on the loopback interface. It appends each call to
  *    MOCK_DISCORD_LOG (JSON lines) and answers according to MOCK_DISCORD_MODE_FILE (one word:
- *    ok, 400, 401, 403, 429, 500, timeout, reset). Default: ok.
+ *    ok, 400, 401, 403, 429, 500, timeout, reset, or "slow <ms>" for an ok after that long). Default: ok.
  *  - Any other non-loopback host throws.
  *  - The real bot token can never be used: it is overwritten before dotenv runs.
  */
@@ -42,9 +42,13 @@ const fake = http.createServer((req, res) => {
     if (LOG) fs.appendFileSync(LOG, JSON.stringify({ at: new Date().toISOString(), mode: m, method: req.method, path: req.url, body }) + '\n');
     if (m === 'timeout') return;                 // never answers
     if (m === 'reset') { req.socket.destroy(); return; }
-    const [status, payload] = (ANSWERS[m] || ANSWERS.ok)();
-    res.writeHead(status, { 'content-type': 'application/json', ...(status === 429 ? { 'retry-after': '0.2' } : {}) });
-    res.end(JSON.stringify(payload));
+    const [kind, wait] = m.split(' ');
+    const [status, payload] = (ANSWERS[kind] || ANSWERS.ok)();
+    const answer = () => {
+      res.writeHead(status, { 'content-type': 'application/json', ...(status === 429 ? { 'retry-after': '0.2' } : {}) });
+      res.end(JSON.stringify(payload));
+    };
+    if (kind === 'slow') setTimeout(answer, Number(wait)); else answer();
   });
 });
 fake.listen(0, '127.0.0.1');
