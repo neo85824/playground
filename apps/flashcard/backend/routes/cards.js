@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const { today, addDays } = require('../day');
+const { isText, absent, scheduleError } = require('../checks');
 
 const router = express.Router();
 
@@ -29,6 +30,11 @@ router.put('/:id', (req, res) => {
   const { word, translation, position, ease_factor, interval_days, repetitions, due_date } = req.body;
   const card = db.prepare('SELECT * FROM cards WHERE id = ?').get(req.params.id);
   if (!card) return res.status(404).json({ error: 'card not found' });
+  if ([word, translation].some((text) => !absent(text) && !isText(text))) {
+    return res.status(400).json({ error: 'word and translation cannot be empty' });
+  }
+  const error = scheduleError(req.body);
+  if (error) return res.status(400).json({ error });
   db.prepare(`UPDATE cards SET
       word = ?, translation = ?, position = ?,
       ease_factor = ?, interval_days = ?, repetitions = ?, due_date = ?
@@ -54,7 +60,7 @@ router.delete('/:id', (req, res) => {
 // SM-2 review: quality 0–5 (0-2 = fail, 3-5 = pass)
 router.post('/:id/review', (req, res) => {
   const { quality } = req.body;
-  if (quality === undefined || quality < 0 || quality > 5) {
+  if (!Number.isInteger(quality) || quality < 0 || quality > 5) {
     return res.status(400).json({ error: 'quality must be 0–5' });
   }
   const card = db.prepare('SELECT * FROM cards WHERE id = ?').get(req.params.id);

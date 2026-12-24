@@ -1,6 +1,6 @@
 /** Learn and quiz records, progress and the old account routes as they behaved before the rebuild. */
 const { api, db, newDeck, newCard, learn, clear } = require('../../../../server/tests/support/flashcard-api');
-const { defect, expectError } = require('../../../../server/tests/support/characterization');
+const { expectError } = require('../../../../server/tests/support/characterization');
 
 const MISSING = 999999;
 
@@ -123,16 +123,16 @@ test('registering with a password that is not text is a 400', async () => {
   expectError(await api.post('/api/auth/register').send({ username: 'a', password: 123 }), 400);
 });
 
-describe('known defects, expected to change', () => {
+describe('used to be defects', () => {
   // Should be a readable 4xx, not a 500 page with a stack trace; it happens when the card was deleted in another tab.
-  defect('learning a card that no longer exists is a client error', async () => {
+  test('learning a card that no longer exists is a client error', async () => {
     const res = await api.post('/api/sessions/learn').send({ deck_id: (await newDeck()).id, card_id: MISSING, knew_it: true });
     expect([400, 404]).toContain(res.status);
     expectError(res, res.status);
   });
 
   // Same for a deck deleted while its quiz was open.
-  defect('a quiz result for a deck that no longer exists is a client error', async () => {
+  test('a quiz result for a deck that no longer exists is a client error', async () => {
     const res = await api.post('/api/sessions/quiz').send({ deck_id: MISSING, score: 1, total: 2 });
     expect([400, 404]).toContain(res.status);
     expectError(res, res.status);

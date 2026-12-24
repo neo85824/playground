@@ -1,6 +1,6 @@
 /** Cards, spaced repetition and undo as they behaved before the rebuild. */
 const { api, db, newDeck, newCard, cardsOf, learn, clear } = require('../../../../server/tests/support/flashcard-api');
-const { defect, expectError, freezeDate } = require('../../../../server/tests/support/characterization');
+const { expectError, freezeDate } = require('../../../../server/tests/support/characterization');
 
 const MISSING = 999999;
 const HOUR = 60 * 60 * 1000;
@@ -283,14 +283,14 @@ describe('days in Taipei', () => {
   });
 });
 
-describe('known defects, expected to change', () => {
+describe('used to be defects', () => {
   // Should be a 404 with { error }, not a 500 page with a stack trace.
-  defect('adding a card to an unknown deck is a 404', async () => {
+  test('adding a card to an unknown deck is a 404', async () => {
     expectError(await api.post(`/api/decks/${MISSING}/cards`).send({ word: 'a', translation: 'b' }), 404);
   });
 
   // Should be refused like it is when adding a card; the app's edit form can send this.
-  defect('a card cannot be edited to have no word or translation', async () => {
+  test('a card cannot be edited to have no word or translation', async () => {
     const card = await newCard((await newDeck()).id);
     expectError(await api.put(`/api/cards/${card.id}`).send({ word: '' }), 400);
     expectError(await api.put(`/api/cards/${card.id}`).send({ translation: '  ' }), 400);
@@ -298,20 +298,20 @@ describe('known defects, expected to change', () => {
   });
 
   // Should treat spaces as missing text.
-  defect('a card made only of spaces is refused', async () => {
+  test('a card made only of spaces is refused', async () => {
     const deck = await newDeck();
     expectError(await api.post(`/api/decks/${deck.id}/cards`).send({ word: '  ', translation: 'b' }), 400);
   });
 
   // Should be a 400; today "abc" is stored as a fail and wipes the ease factor, and null counts as 0.
-  defect.each([['abc'], [null], [2.5], [[]]])('quality %j is refused', async (quality) => {
+  test.each([['abc'], [null], [2.5], [[]]])('quality %j is refused', async (quality) => {
     const card = await newCard((await newDeck()).id);
     expectError(await review(card, quality), 400);
     expect(await cardsOf(card.deck_id)).toMatchObject([{ ease_factor: 2.5, interval_days: 0, repetitions: 0, due_date: null }]);
   });
 
   // Should be a 400; a text ease factor breaks every later review of the card.
-  defect('schedule fields that are not numbers or dates are refused', async () => {
+  test('schedule fields that are not numbers or dates are refused', async () => {
     const card = await newCard((await newDeck()).id);
     expectError(await api.put(`/api/cards/${card.id}`).send({ ease_factor: 'abc' }), 400);
     expectError(await api.put(`/api/cards/${card.id}`).send({ due_date: 'someday' }), 400);

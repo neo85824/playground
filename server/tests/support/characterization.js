@@ -8,6 +8,7 @@
  *    "known defects" block once it passes.
  */
 const express = require('express');
+const errorHandler = require('../../error-handler');
 
 const defect = process.env.KNOWN_DEFECTS ? test : test.skip;
 
@@ -16,6 +17,7 @@ function appWith(routes) {
   const app = express();
   app.use(express.json());
   for (const [url, router] of Object.entries(routes)) app.use(url, router);
+  app.use(errorHandler);
   return app;
 }
 

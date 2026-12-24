@@ -1,6 +1,6 @@
 /** Folders and decks as they behaved before the rebuild. Ground rules: server/tests/support/characterization.js */
 const { api, db, newFolder, newDeck, newCard, cardsOf, learn, clear } = require('../../../../server/tests/support/flashcard-api');
-const { defect, expectError, storedTime } = require('../../../../server/tests/support/characterization');
+const { expectError, storedTime } = require('../../../../server/tests/support/characterization');
 
 const MISSING = 999999;
 const ids = (rows) => rows.map((row) => row.id);
@@ -227,16 +227,16 @@ describe('decks: delete', () => {
   });
 });
 
-describe('known defects, expected to change', () => {
+describe('used to be defects', () => {
   // Should refuse a folder that doesn't exist with a readable 4xx, not a 500 page with a stack trace.
-  defect('creating a deck in an unknown folder is a client error', async () => {
+  test('creating a deck in an unknown folder is a client error', async () => {
     const res = await api.post('/api/decks').send({ name: 'x', folder_id: MISSING });
     expect([400, 404]).toContain(res.status);
     expectError(res, res.status);
   });
 
   // Same when moving a deck, which happens when the folder was deleted in another tab.
-  defect('moving a deck to an unknown folder is a client error', async () => {
+  test('moving a deck to an unknown folder is a client error', async () => {
     const deck = await newDeck();
     const res = await api.put(`/api/decks/${deck.id}`).send({ folder_id: MISSING });
     expect([400, 404]).toContain(res.status);
@@ -244,26 +244,26 @@ describe('known defects, expected to change', () => {
   });
 
   // Creating without a name is refused, so blanking the name afterwards should be too.
-  defect('a deck cannot be renamed to nothing', async () => {
+  test('a deck cannot be renamed to nothing', async () => {
     const deck = await newDeck({ name: 'kept' });
     expectError(await api.put(`/api/decks/${deck.id}`).send({ name: '' }), 400);
     expect((await api.get(`/api/decks/${deck.id}`)).body.name).toBe('kept');
   });
 
   // Should treat a name made of spaces as missing.
-  defect('names made only of spaces are refused', async () => {
+  test('names made only of spaces are refused', async () => {
     expectError(await api.post('/api/decks').send({ name: '   ' }), 400);
     expectError(await api.post('/api/folders').send({ name: '   ' }), 400);
   });
 
   // Should be a 400, not a 500 page with a stack trace.
-  defect('a name that is not text is refused', async () => {
+  test('a name that is not text is refused', async () => {
     expectError(await api.post('/api/decks').send({ name: { a: 1 } }), 400);
     expectError(await api.post('/api/folders').send({ name: ['a'] }), 400);
   });
 
   // created_at has one-second resolution; ties should still put the newest row first.
-  defect('decks created within the same second are listed newest first', async () => {
+  test('decks created within the same second are listed newest first', async () => {
     const [first, second] = [await newDeck(), await newDeck()];
     createdAt('decks', first.id, '2026-01-01 00:00:00');
     createdAt('decks', second.id, '2026-01-01 00:00:00');

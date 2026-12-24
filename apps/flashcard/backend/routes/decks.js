@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const db = require('../db');
 const { today } = require('../day');
+const { isText, absent, exists, isOptionalRef } = require('../checks');
 
 const router = express.Router();
 
@@ -25,7 +26,7 @@ router.get('/', (req, res) => {
     query += folder_id === 'null' ? ' WHERE d.folder_id IS NULL' : ' WHERE d.folder_id = ?';
     if (folder_id !== 'null') params.push(folder_id);
   }
-  query += ' GROUP BY d.id ORDER BY d.created_at DESC';
+  query += ' GROUP BY d.id ORDER BY d.created_at DESC, d.id DESC';
   res.json(db.prepare(query).all(...params));
 });
 
@@ -36,9 +37,18 @@ router.get('/:id', (req, res) => {
   res.json(deck);
 });
 
+/** A sentence about a deck's description or folder that cannot be stored, or null. */
+function deckError({ description, folder_id }) {
+  if (!absent(description) && typeof description !== 'string') return 'description must be text';
+  if (!isOptionalRef('folders', folder_id)) return 'That folder no longer exists.';
+  return null;
+}
+
 router.post('/', (req, res) => {
   const { name, description, folder_id, user_id } = req.body;
-  if (!name) return res.status(400).json({ error: 'name required' });
+  if (!isText(name)) return res.status(400).json({ error: 'name required' });
+  const error = deckError(req.body) || (isOptionalRef('users', user_id) ? null : 'No such user.');
+  if (error) return res.status(400).json({ error });
   const result = db.prepare(
     'INSERT INTO decks (name, description, folder_id, user_id) VALUES (?, ?, ?, ?)'
   ).run(name, description || null, folder_id || null, user_id || null);
@@ -49,6 +59,9 @@ router.put('/:id', (req, res) => {
   const { name, description, folder_id } = req.body;
   const deck = db.prepare('SELECT * FROM decks WHERE id = ?').get(req.params.id);
   if (!deck) return res.status(404).json({ error: 'deck not found' });
+  if (!absent(name) && !isText(name)) return res.status(400).json({ error: 'name cannot be empty' });
+  const error = deckError(req.body);
+  if (error) return res.status(400).json({ error });
   db.prepare('UPDATE decks SET name = ?, description = ?, folder_id = ? WHERE id = ?').run(
     name ?? deck.name,
     description !== undefined ? description : deck.description,
@@ -71,9 +84,11 @@ router.get('/:id/cards', (req, res) => {
 
 router.post('/:id/cards', (req, res) => {
   const { word, translation, position } = req.body;
-  if (!word || !translation) return res.status(400).json({ error: 'word and translation required' });
+  if (!isText(word) || !isText(translation)) return res.status(400).json({ error: 'word and translation required' });
+  if (!absent(position) && !Number.isInteger(position)) return res.status(400).json({ error: 'position must be a whole number' });
+  if (!exists('decks', req.params.id)) return res.status(404).json({ error: 'deck not found' });
   let pos = position;
-  if (pos === undefined) {
+  if (absent(pos)) {
     pos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE deck_id = ?')
       .get(req.params.id).next;
   }
@@ -106,20 +121,23 @@ router.post('/:id/import', upload.single('file'), (req, res) => {
   }
 
   const rows = [];
+  let skipped = 0;
   fs.createReadStream(req.file.path)
     .on('error', fail)
-    .pipe(csv())
+    // Excel's "CSV UTF-8" starts with a byte order mark, which would hide the first header.
+    .pipe(csv({ mapHeaders: ({ header }) => header.replace(/^\uFEFF/, '').trim().toLowerCase() }))
     .on('data', (row) => {
-      const word = (row.word || row.Word || '').trim();
-      const translation = (row.translation || row.Translation || '').trim();
+      const word = (row.word || '').trim();
+      const translation = (row.translation || '').trim();
       if (word && translation) rows.push({ word, translation });
+      else if (Object.values(row).some((value) => value.trim())) skipped += 1;
     })
     .on('end', () => {
       try {
         removeUpload();
         // The deck may have been deleted while the file was being read.
         if (!findDeck()) return noDeck();
-        if (rows.length === 0) return res.json({ imported: 0, skipped: 0 });
+        if (rows.length === 0) return res.json({ imported: 0, skipped });
 
         const insert = db.prepare('INSERT INTO cards (deck_id, word, translation, position) VALUES (?, ?, ?, ?)');
         const insertMany = db.transaction((items, startPos) => {
@@ -128,7 +146,7 @@ router.post('/:id/import', upload.single('file'), (req, res) => {
         const startPos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE deck_id = ?')
           .get(deckId).next;
         insertMany(rows, startPos);
-        res.json({ imported: rows.length, skipped: 0 });
+        res.json({ imported: rows.length, skipped });
       } catch (err) {
         fail(err);
       }

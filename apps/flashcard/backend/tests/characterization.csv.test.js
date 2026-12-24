@@ -1,6 +1,6 @@
 /** CSV export and import as they behaved before the rebuild. */
 const { api, newDeck, newCard, cardsOf, clear } = require('../../../../server/tests/support/flashcard-api');
-const { defect, expectError } = require('../../../../server/tests/support/characterization');
+const { expectError } = require('../../../../server/tests/support/characterization');
 
 const MISSING = 999999;
 const BOM = '\uFEFF';
@@ -128,28 +128,28 @@ describe('round trip', () => {
   });
 });
 
-describe('known defects, expected to change', () => {
+describe('used to be defects', () => {
   // Excel's "CSV UTF-8" starts with a byte order mark; it should be ignored. Today such a file imports 0 cards.
-  defect('a byte order mark does not hide the first column', async () => {
+  test('a byte order mark does not hide the first column', async () => {
     const deck = await newDeck();
     expect((await importCsv(deck.id, `${BOM}word,translation\r\n改札口,驗票口\r\n`)).body).toMatchObject({ imported: 1 });
     expect(pairs(await cardsOf(deck.id))).toEqual([['改札口', '驗票口']]);
   });
 
   // Rows left out should be counted; today the answer always says skipped: 0, even when rows were dropped.
-  defect('rows without a word or translation are counted as skipped', async () => {
+  test('rows without a word or translation are counted as skipped', async () => {
     const deck = await newDeck();
     expect((await importCsv(deck.id, 'word,translation\na,b\nonly,\n,none\n')).body).toMatchObject({ imported: 1, skipped: 2 });
   });
 
   // Headers should match regardless of case and surrounding spaces; today these files import 0 cards.
-  defect.each([['WORD,TRANSLATION'], [' word , translation ']])('header %j is understood', async (header) => {
+  test.each([['WORD,TRANSLATION'], [' word , translation ']])('header %j is understood', async (header) => {
     const deck = await newDeck();
     expect((await importCsv(deck.id, `${header}\na,b\n`)).body).toMatchObject({ imported: 1 });
   });
 
   // Should be a 400 with { error }, not a 500 page with a stack trace.
-  defect('an upload under another field name is a 400', async () => {
+  test('an upload under another field name is a 400', async () => {
     const deck = await newDeck();
     expectError(await api.post(`/api/decks/${deck.id}/import`).attach('wrong', Buffer.from('word,translation\na,b\n'), 'cards.csv'), 400);
   });
