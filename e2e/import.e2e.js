@@ -120,7 +120,25 @@ test('a preview or import that fails says so and can be tried again', async ({ p
   await deck.importButton().click();
   await expect(deck.importPreview()).toContainText('Import failed.');
   await expect(deck.importPreview()).toContainText('1 card, 1 already there');
+  // So pressing Import again cannot add it a second time.
+  await expect(deck.importPreview().getByRole('checkbox', { name: 'Skip duplicates' })).toBeChecked();
+  await expect(deck.importButton()).toBeDisabled();
   expect(await api.pairs(id)).toEqual([['a', 'b']]);
+});
+
+test('after an import that never arrived, duplicates that were wanted are still imported', async ({ page, deck, api }) => {
+  const { id } = await api.addDeck({ cards: [['a', 'b']] });
+  await deck.open(id);
+  await deck.startPaste('a\tb\nc\td');
+  await expect(deck.importPreview()).toContainText('2 cards, 1 already there');
+  await page.route('**/api/decks/*/import', (route) => route.abort());
+  await deck.importButton().click();
+  await expect(deck.importPreview()).toContainText('Import failed.');
+  await expect(deck.importButton()).toBeEnabled();
+  await expect(deck.importPreview().getByRole('checkbox', { name: 'Skip duplicates' })).not.toBeChecked();
+  await page.unroute('**/api/decks/*/import');
+  await deck.importButton().click();
+  await expect.poll(async () => (await api.pairs(id)).length).toBe(3);
 });
 
 test('after an encoding that cannot be read, another one can still be chosen', async ({ page, deck, api }) => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { importCSV, previewImport, reason } from '../../api';
 
 const ENCODINGS = [
@@ -23,6 +23,7 @@ export function useImport(deckId, source, onImported) {
   const [importing, setImporting] = useState(false);
   const [failed, setFailed] = useState('');
   const [result, setResult] = useState(null);
+  const duplicatesAtFailure = useRef(null); // as they were when an import failed
 
   const { file, text } = source || {};
   const key = source ? `${attempt}|${encoding}|${file ? `${file.name}|${file.size}|${file.lastModified}` : text}` : '';
@@ -32,7 +33,13 @@ export function useImport(deckId, source, onImported) {
     let current = true; // an answer to an earlier text or file is ignored
     const timer = setTimeout(() => {
       previewImport(deckId, { file, text, encoding })
-        .then((preview) => current && setAnswer({ key, file, preview }))
+        .then((preview) => {
+          if (!current) return;
+          // More duplicates than before means the failed import did arrive: don't offer to add it again.
+          if (duplicatesAtFailure.current !== null && preview.duplicates > duplicatesAtFailure.current) setSkipDuplicates(true);
+          duplicatesAtFailure.current = null;
+          setAnswer({ key, file, preview });
+        })
         .catch((e) => current && setAnswer({ key, file, error: reason(e) }));
     }, file ? 0 : 300); // not on every keystroke
     return () => { current = false; clearTimeout(timer); };
@@ -53,6 +60,7 @@ export function useImport(deckId, source, onImported) {
       onImported?.();
     } catch (e) {
       setFailed(`Import failed. ${reason(e)}`);
+      duplicatesAtFailure.current = preview.duplicates;
       setAttempt((n) => n + 1); // if it did arrive, the new preview shows the rows as duplicates
     } finally {
       setImporting(false);
@@ -65,7 +73,7 @@ export function useImport(deckId, source, onImported) {
     reading: Boolean(key) && !ready,
     retry: () => setAttempt((n) => n + 1),
     encoding, setEncoding, skipDuplicates, setSkipDuplicates,
-    reset() { setEncoding(''); setSkipDuplicates(false); setFailed(''); setResult(null); },
+    reset() { duplicatesAtFailure.current = null; setEncoding(''); setSkipDuplicates(false); setFailed(''); setResult(null); },
   };
 }
 
