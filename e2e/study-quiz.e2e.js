@@ -87,6 +87,21 @@ test('typed answers: case and small typos are forgiven, wrong ones are corrected
   expect(result).toMatchObject({ deck_id: deck.id, total: 5, mode: 'typed' });
 });
 
+test('typed answers: another short word is wrong, also in Chinese and Japanese', async ({ api, quiz }) => {
+  const answers = [['りんご', '蘋果', '發票'], ['来る', 'くる', 'いく'], ['くるま', 'car', 'cat']];
+  const deck = await api.addDeck({ cards: answers.map(([word, translation]) => [word, translation]) });
+  await quiz.open(deck.id);
+  await quiz.toggleShuffle();
+  await quiz.start('typed');
+  for (const [i, [, translation, typed]] of answers.entries()) {
+    await quiz.expectQuestion(i + 1, 3);
+    await quiz.type(typed);
+    await quiz.expectCorrection(translation);
+    await quiz.next();
+  }
+  await quiz.expectFinished(0, 3);
+});
+
 test('retry starts over', async ({ api, quiz }) => {
   const deck = await api.addDeck({ cards: CARDS.slice(0, 4) });
   await quiz.open(deck.id);

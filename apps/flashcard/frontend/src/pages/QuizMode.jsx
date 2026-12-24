@@ -3,19 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { getDeck, saveQuizResult } from '../api';
 import ProgressBar from '../components/Shared/ProgressBar';
 import { shuffleArray } from '../lib/shuffle';
+import { checkAnswer } from '../lib/checkAnswer';
 import { loadSession, saveSession, clearSession } from '../lib/sessionStorage';
-
-function levenshtein(a, b) {
-  const dp = Array.from({ length: a.length + 1 }, (_, i) =>
-    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0))
-  );
-  for (let i = 1; i <= a.length; i++)
-    for (let j = 1; j <= b.length; j++)
-      dp[i][j] = a[i - 1] === b[j - 1]
-        ? dp[i - 1][j - 1]
-        : 1 + Math.min(dp[i - 1][j], dp[i][j - 1], dp[i - 1][j - 1]);
-  return dp[a.length][b.length];
-}
 
 function getChoices(cards, correctCard) {
   const others = cards.filter((c) => c.id !== correctCard.id);
@@ -125,9 +114,8 @@ export default function QuizMode() {
   function handleTypedAnswer(e) {
     e.preventDefault();
     if (answered) return;
-    const input = typedAnswer.trim().toLowerCase();
-    const target = (reversed ? questions[qIndex].word : questions[qIndex].translation).trim().toLowerCase();
-    const isCorrect = levenshtein(input, target) <= 2;
+    const target = reversed ? questions[qIndex].word : questions[qIndex].translation;
+    const isCorrect = checkAnswer(typedAnswer, target);
     setAnswered(true);
     setCorrect(isCorrect);
     if (isCorrect) setScore(s => s + 1);
