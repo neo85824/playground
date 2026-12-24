@@ -1,6 +1,8 @@
 import axios from 'axios';
+import { signInAgain } from '@shared/js/sign-in.js';
 
 const api = axios.create({ baseURL: '/api' });
+api.interceptors.response.use(undefined, signInAgain);
 
 /** What to tell the user about a request that failed. */
 export const reason = (e) => e.response?.data?.error

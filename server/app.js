@@ -70,6 +70,8 @@ function createApp({ env = process.env } = {}) {
   app.use('/api/sessions', require('../apps/flashcard/backend/routes/sessions'));
   app.use('/api/study', require('../apps/flashcard/backend/routes/study'));
   app.use('/api/backups', require('./backup-routes')({ env, auth }));
+  // Without this an unknown API address got the portal page, with status 200.
+  app.use('/api', (req, res) => res.status(404).json({ error: 'There is no such address.' }));
 
   for (const font of fontPackages()) {
     app.use(`/shared/fonts/${font.name}`, express.static(font.dir, { maxAge: '365d', immutable: true }));

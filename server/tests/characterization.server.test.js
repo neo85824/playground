@@ -9,7 +9,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const request = require('supertest');
-const { defect, expectError } = require('./support/characterization');
+const { expectError } = require('./support/characterization');
 
 const root = path.join(__dirname, '../..');
 const dist = (app) => path.join(root, 'apps', app, 'frontend/dist');
@@ -199,15 +199,16 @@ describe('bad requests', () => {
   });
 });
 
-describe('known defects, expected to change', () => {
-  // Should be a 404 with { error }; today it is the portal page with status 200, which hides typos and old clients.
-  defect('an unknown API address is a JSON 404', async () => {
-    expectError(await api.get('/api/nope'), 404);
-    expectError(await api.post('/api/nope'), 404);
+// Both were defects before the rebuild: the portal page with status 200, or HTML where a script was asked for.
+describe('addresses with nothing behind them', () => {
+  test('an unknown API address is a JSON 404', async () => {
+    for (const url of ['/api', '/api/nope', '/api/nope/deeper', '/API/nope', '/api/notifications/1/nope']) {
+      expectError(await api.get(url), 404);
+      expectError(await api.post(url), 404);
+    }
   });
 
-  // Should be a 404. Today a page left open across a deploy gets HTML where it asked for a script, and stays blank.
-  defect.each(['/flashcard', '/notifications'])('a missing file under %s/assets/ is a 404', async (base) => {
+  test.each(['/flashcard', '/notifications'])('a missing file under %s/assets/ is a 404', async (base) => {
     expect((await api.get(`${base}/assets/gone-12345678.js`)).status).toBe(404);
   });
 });

@@ -4,6 +4,8 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server/index.js",
+    "backup": "node server/backup-cli.js",
+    "restore": "node server/backup-cli.js restore",
     "dev": "concurrently \"nodemon server/index.js\" \"cd apps/notifications/frontend && npm run dev\"",
     "test": "jest --forceExit",
     "test:shared": "node --test apps/shared/tests/*.test.js apps/flashcard/frontend/tests/*.test.js"
