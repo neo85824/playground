@@ -114,7 +114,9 @@ test('index.js swaps in a queued restore before it opens the database', async ()
     const server = request(`http://127.0.0.1:${port}`);
     let decks;
     for (const giveUp = Date.now() + 8000; !decks;) {
-      decks = await server.get('/api/decks').then((res) => res.body, () => null);
+      // Before the server listens, supertest answers with an empty body instead of failing.
+      decks = await server.get('/api/decks').then((res) => (res.status === 200 ? res.body : null), () => null);
+      if (!decks) await new Promise((resolve) => setTimeout(resolve, 50));
       if (child.exitCode !== null || Date.now() > giveUp) throw new Error('server did not start');
     }
     expect(decks).toHaveLength(saved.counts.decks);
