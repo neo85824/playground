@@ -35,7 +35,7 @@ router.put('/:id', (req, res) => {
   }
   const error = scheduleError(req.body);
   if (error) return res.status(400).json({ error });
-  db.prepare(`UPDATE cards SET
+  save.immediate(req.params.id, req.body.undo_review === true, () => db.prepare(`UPDATE cards SET
       word = ?, translation = ?, position = ?,
       ease_factor = ?, interval_days = ?, repetitions = ?, due_date = ?
     WHERE id = ?`).run(
@@ -47,8 +47,16 @@ router.put('/:id', (req, res) => {
     repetitions !== undefined ? repetitions : card.repetitions,
     due_date !== undefined ? due_date : card.due_date,
     req.params.id
-  );
+  ));
   res.json(db.prepare('SELECT * FROM cards WHERE id = ?').get(req.params.id));
+});
+
+/** An edit and, when it takes back a grade, the removal of that grade's record: both or neither. */
+const save = db.transaction((id, undoReview, update) => {
+  update();
+  if (undoReview) {
+    db.prepare('DELETE FROM review_log WHERE id = (SELECT MAX(id) FROM review_log WHERE card_id = ?)').run(id);
+  }
 });
 
 router.delete('/:id', (req, res) => {
@@ -63,8 +71,15 @@ router.post('/:id/review', (req, res) => {
   if (!Number.isInteger(quality) || quality < 0 || quality > 5) {
     return res.status(400).json({ error: 'quality must be 0–5' });
   }
-  const card = db.prepare('SELECT * FROM cards WHERE id = ?').get(req.params.id);
+  const card = grade.immediate(req.params.id, quality);
   if (!card) return res.status(404).json({ error: 'card not found' });
+  res.json({ ...card, nextReview: card.due_date });
+});
+
+/** Schedules the card and records the grade. Returns the card as it now is, or null for an unknown id. */
+const grade = db.transaction((id, quality) => {
+  const card = db.prepare('SELECT * FROM cards WHERE id = ?').get(id);
+  if (!card) return null;
 
   const { repetitions, easeFactor, intervalDays } = sm2(
     quality,
@@ -77,9 +92,15 @@ router.post('/:id/review', (req, res) => {
 
   db.prepare(
     'UPDATE cards SET repetitions = ?, ease_factor = ?, interval_days = ?, due_date = ? WHERE id = ?'
-  ).run(repetitions, easeFactor, intervalDays, dueDate, req.params.id);
+  ).run(repetitions, easeFactor, intervalDays, dueDate, card.id);
 
-  res.json({ ...db.prepare('SELECT * FROM cards WHERE id = ?').get(req.params.id), nextReview: dueDate });
+  const before = JSON.stringify({
+    ease_factor: card.ease_factor, interval_days: card.interval_days, repetitions: card.repetitions, due_date: card.due_date,
+  });
+  db.prepare('INSERT INTO review_log (card_id, deck_id, quality, reviewed_at, "before") VALUES (?, ?, ?, ?, ?)')
+    .run(card.id, card.deck_id, quality, new Date().toISOString(), before);
+
+  return db.prepare('SELECT * FROM cards WHERE id = ?').get(card.id);
 });
 
 module.exports = router;

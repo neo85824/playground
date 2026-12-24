@@ -61,6 +61,21 @@ db.exec(`
   );
 `);
 
+// One row per spaced-repetition grade. No foreign keys on purpose: deleting a card or a deck must not erase
+// what was studied. Card ids are never used twice (AUTOINCREMENT), so a row can't come to mean another card.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS review_log (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    card_id     INTEGER NOT NULL,
+    deck_id     INTEGER NOT NULL,
+    quality     INTEGER NOT NULL,
+    reviewed_at DATETIME NOT NULL,
+    "before"    TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS review_log_card ON review_log (card_id);
+  CREATE INDEX IF NOT EXISTS review_log_deck ON review_log (deck_id);
+`);
+
 // SM-2 spaced repetition columns — safe to run on existing DBs
 for (const stmt of [
   'ALTER TABLE cards ADD COLUMN ease_factor REAL DEFAULT 2.5',
