@@ -77,6 +77,12 @@ export function formatTime(value) {
   return `${pad(w.hour)}:${pad(w.minute)}`;
 }
 
+/** "Thu 18:20", for the clock at the top of every page. */
+export function formatClock(value) {
+  const w = toWall(value);
+  return `${WEEKDAYS[w.weekday].slice(0, 3)} ${pad(w.hour)}:${pad(w.minute)}`;
+}
+
 /** "Today", "Tomorrow", "Yesterday", "Friday 26 Dec", "2 Jan 2028" */
 export function formatDay(value, now = new Date()) {
   const date = parseStamp(value);

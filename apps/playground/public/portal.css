@@ -1,0 +1,27 @@
+.trio { display: grid; grid-template-columns: 1fr 1fr 1fr; margin-top: 16px; }
+.trio div { display: flex; flex-direction: column; min-width: 0; }
+.trio div:nth-child(2) { align-items: center; }
+.trio div:nth-child(3) { align-items: flex-end; text-align: right; }
+.trio dt { color: var(--mute); font-size: 14px; }
+.trio dd { font-size: 40px; line-height: 1.05; }
+#cards .days { height: 40px; margin-top: 10px; }
+.then { display: grid; grid-template-columns: 62px minmax(0, 1fr); align-items: center; gap: 10px; min-height: 46px; border-bottom: 1px solid var(--line); }
+.then .num { font-size: 22px; color: var(--mute); }
+.then .what { padding: 4px 0; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.then .num small { display: block; font-size: 13px; line-height: 1.1; }
+.of { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.failline { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 48px; margin-top: 12px; padding: 6px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--bad); font-weight: 500; }
+.failline span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.failline .num { flex: none; }
+.failline + .then { border-top: 0; }
+#reminders .strip { margin-bottom: 4px; }
+.open { display: flex; align-items: center; min-height: 44px; color: var(--mute); font-size: 15px; }
+
+@media (min-width: 900px) {
+  .app > main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 56px; padding: 0 30px 30px; align-content: start; }
+  #cards { padding-top: 16px; }
+  #cards .days { height: 120px; }
+  .trio dd { font-size: 64px; }
+  .bar > a { flex: 1; }
+  .bar { justify-content: flex-end; }
+}
