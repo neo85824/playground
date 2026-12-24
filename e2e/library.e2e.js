@@ -176,21 +176,28 @@ test.describe('remembered in the browser', () => {
     });
   }
 
+  test('a theme the old app wrote by itself does not turn the light on', async ({ page, library, api }) => {
+    await api.leaveInBrowser(page, { theme: 'light' });
+    await library.open();
+    await library.expectDeck('駅の日本語');
+    expect(await library.isDark()).toBe(true);
+  });
+
   test('dark or light theme', async ({ page, library, deck, api }) => {
     await library.open();
-    expect(await library.isDark()).toBe(false);
+    expect(await library.isDark()).toBe(true); // the default
     await library.toggleTheme();
-    await expect.poll(() => library.isDark()).toBe(true);
-    expect(await api.storedInBrowser(page, 'theme')).toBe('dark');
+    await expect.poll(() => library.isDark()).toBe(false);
+    expect(await api.storedInBrowser(page, 'theme')).toBe('light');
 
     await library.openDeck('駅の日本語');
     await deck.expectName('駅の日本語');
     await page.reload();
     await deck.expectName('駅の日本語');
-    expect(await library.isDark()).toBe(true);
+    expect(await library.isDark()).toBe(false);
 
     await deck.goBack();
     await library.toggleTheme();
-    await expect.poll(() => api.storedInBrowser(page, 'theme')).toBe('light');
+    await expect.poll(() => api.storedInBrowser(page, 'theme')).toBe('dark');
   });
 });

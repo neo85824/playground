@@ -1,0 +1,83 @@
+/* The flashcard home and a deck's page. What the pages share is in @shared/ui.css. */
+
+/* the figure */
+.study-now .days { height: 72px; }
+
+/* folders */
+.folders { display: flex; flex-direction: column; }
+.folders li { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.folder-name { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: 1; min-width: 0; min-height: 48px; padding: 4px 8px; font-weight: 500; overflow-wrap: anywhere; }
+.folder-name.all { flex: none; border-bottom: 1px solid var(--line); }
+.folder-name[aria-pressed="true"] { background: var(--bg2); box-shadow: inset 3px 0 0 var(--accent); }
+.folder-count { color: var(--mute); font-size: 18px; }
+.folder-edit, .folder-new { display: flex; gap: 8px; width: 100%; padding: 6px 0; }
+.folder-edit { flex-wrap: wrap; }
+.folder-edit .input { flex: 1 1 100%; }
+.folder-edit .btn { flex: 1; }
+.folder-new { margin-top: 8px; }
+.folder-new .input { min-width: 0; }
+.folder-new .btn { flex: none; }
+.cards-home aside { display: none; }
+
+.folder-tabs { display: flex; gap: 6px; overflow-x: auto; margin: 14px -18px 0; padding: 2px 18px; scrollbar-width: none; }
+.folder-tabs button { flex: none; min-height: 44px; min-width: 56px; max-width: 70vw; padding: 0 14px; border: 1px solid var(--line2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; }
+.folder-tabs button[aria-pressed="true"] { border-color: var(--fg); background: var(--bg2); font-weight: 600; }
+.folder-tabs .manage { margin-left: auto; border-style: dashed; color: var(--mute); }
+
+/* decks */
+.deck-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.deck-head h2 { font-size: 22px; margin-right: auto; min-width: 0; overflow-wrap: anywhere; }
+.view-toggle { display: none; }
+.view-toggle svg, .deck-delete svg { width: 18px; height: 18px; fill: currentColor; display: block; }
+.bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; padding: 6px 8px; border: 1px solid var(--line2); background: var(--bg2); }
+.bulk .end { margin-left: auto; }
+.bulk .btn { padding-left: 10px; padding-right: 10px; }
+.menu-holder { position: relative; }
+.menu { position: absolute; top: 100%; left: 0; z-index: 20; min-width: 200px; max-width: 80vw; max-height: 50vh; overflow-y: auto; background: var(--bg2); border: 1px solid var(--line2); display: flex; flex-direction: column; }
+.menu button { min-height: 44px; flex: none; padding: 6px 14px; overflow-wrap: anywhere; }
+.menu button:hover { background: var(--bg); }
+
+.deck-cols { display: grid; grid-template-columns: minmax(0, 1fr) 36px 36px 44px; gap: 8px; align-items: center; }
+.sec.deck-cols > span { text-align: right; }
+.deck { min-height: 62px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.deck.chosen { background: var(--bg2); box-shadow: inset 3px 0 0 var(--accent); }
+.deck-label { display: flex; align-items: center; min-width: 0; }
+.pick { display: flex; align-items: center; justify-content: center; flex: none; width: 44px; min-height: 44px; cursor: pointer; }
+.deck-open { display: flex; flex-direction: column; justify-content: center; flex: 1; min-width: 0; min-height: 60px; padding: 8px 0; }
+.deck-name { font-weight: 500; font-size: 17px; overflow-wrap: anywhere; }
+.deck-sub { color: var(--mute); font-size: 14px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deck-num { font-size: 26px; text-align: right; }
+.deck-num.none { color: var(--mute); }
+.deck-delete { display: flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; color: var(--mute); }
+.deck-delete:hover, .deck-delete:focus-visible { color: var(--bad); }
+
+@media (min-width: 900px) {
+  .cards-home > main { padding: 0 30px 30px; }
+  .cards-home .split { display: grid; grid-template-columns: 420px minmax(0, 1fr); gap: 0 64px; align-items: start; }
+  .cards-home aside { display: block; margin-top: 20px; }
+  .folder-tabs { display: none; }
+  .view-toggle { display: flex; }
+  .deck-head { margin-top: 18px; }
+
+  .decks.tiles ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-top: 12px; }
+  .decks.tiles .deck { grid-template-columns: repeat(2, 36px) minmax(0, 1fr) 44px; grid-template-areas: "label label label label" "due new . delete"; border: 1px solid var(--line2); padding: 6px 10px; align-content: space-between; min-height: 130px; }
+  .decks.tiles .deck-label { grid-area: label; align-self: start; }
+  .decks.tiles .deck-num { text-align: left; }
+  .decks.tiles .deck-num:not(:last-child) { grid-area: due; }
+  .decks.tiles .deck-num + .deck-num { grid-area: new; }
+  .decks.tiles .deck > :last-child { grid-area: delete; }
+  .decks.tiles .deck-cols.sec { grid-template-columns: minmax(0, 1fr); }
+  .decks.tiles .sec > span { display: none; }
+}
+
+/* what the two numbers are: said by the column heads, and on each tile in the grid */
+.deck-tag { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (min-width: 900px) {
+  .decks.tiles .deck-tag { position: static; width: auto; height: auto; clip-path: none; display: block; font: 400 13px "Barlow", sans-serif; color: var(--mute); }
+}
+
+/* on a narrow screen the folders to move to open below the buttons, not over them */
+@media (max-width: 899px) {
+  .menu-holder { display: contents; }
+  .menu { position: static; order: 1; flex-basis: 100%; max-width: none; max-height: 40vh; }
+}

@@ -11,6 +11,9 @@ export default defineConfig({
     fs: { allow: ['../../..'] },
     proxy: {
       '/api': 'http://localhost:3002',
+      // Fonts, their rules and the theme script come from the server.
+      '/shared/fonts': 'http://localhost:3002',
+      '/shared/js/theme.js': 'http://localhost:3002',
     },
   },
 })

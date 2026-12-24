@@ -1,25 +1,5 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
-
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
-  background: #f8f9fa;
-  color: #1a1a2e;
-}
-
-.dark body {
-  background: #0f172a;
-  color: #e2e8f0;
-}
-
-#root {
-  min-height: 100vh;
-}
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
 /* 3D flip card */
 .flip-card {

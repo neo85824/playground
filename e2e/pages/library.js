@@ -1,5 +1,5 @@
 /**
- * The flashcard home: folders and decks. Folders live in a sidebar on desktop and in a sheet plus a tab bar
+ * The flashcard home: folders and decks. Folders live in a column on desktop and in a panel plus a row of tabs
  * on phones; callers don't have to care.
  */
 const { expect } = require('@playwright/test');
@@ -11,7 +11,9 @@ class Library {
     this.onPhone = onPhone;
     this.main = page.locator('main');
     this.sidebar = page.locator('aside');
-    this.sheet = page.locator('.rounded-t-3xl');
+    this.sheet = page.getByRole('dialog', { name: 'Folders' });
+    /** Where folders are renamed, deleted and added. */
+    this.manager = onPhone ? this.sheet : this.sidebar;
   }
 
   open() { return this.page.goto('/flashcard/'); }
@@ -22,26 +24,18 @@ class Library {
 
   /** The element that holds one folder with its rename and delete buttons. */
   folder(name) {
-    const holder = this.onPhone ? this.sheet.locator('.space-y-3 > div') : this.sidebar.locator('.group');
-    return holder.filter({ has: this.page.getByText(name, { exact: true }) });
+    return this.manager.getByTestId('folder').filter({ has: this.page.getByText(name, { exact: true }) });
   }
 
   async createFolder(name) {
-    if (this.onPhone) {
-      await this.openSheet();
-      await this.sheet.getByPlaceholder('Folder name').fill(name);
-      await this.sheet.getByRole('button', { name: 'Add Folder' }).click();
-      await expect(this.sheet).toBeHidden();
-    } else {
-      await this.sidebar.getByRole('button', { name: '+ New Folder' }).click();
-      await this.sidebar.getByPlaceholder('Folder name…').fill(name);
-      await this.page.keyboard.press('Enter');
-    }
+    if (this.onPhone) await this.openSheet();
+    await this.manager.getByPlaceholder('Folder name').fill(name);
+    await this.manager.getByRole('button', { name: 'Add folder' }).click();
+    if (this.onPhone) await expect(this.sheet).toBeHidden();
   }
 
   async renameFolder(name, newName) {
     if (this.onPhone) await this.openSheet();
-    else await this.folder(name).hover();
     await this.folder(name).getByRole('button', { name: 'Rename' }).click();
     const input = this.page.locator('input:focus');
     await input.fill(newName);
@@ -52,7 +46,6 @@ class Library {
 
   async deleteFolder(name) {
     if (this.onPhone) await this.openSheet();
-    else await this.folder(name).hover();
     await confirming(this.page, () => this.folder(name).getByRole('button', { name: 'Delete' }).click());
     await expect(this.folder(name)).toBeHidden();
     if (this.onPhone) await this.closeSheet();
@@ -61,7 +54,7 @@ class Library {
   closeSheet() { return this.sheet.getByRole('button', { name: 'Close' }).click(); }
 
   folderTab(name) {
-    const bar = this.onPhone ? this.page.locator('nav.fixed') : this.sidebar;
+    const bar = this.onPhone ? this.page.getByTestId('folder-tabs') : this.sidebar.getByTestId('folders');
     return bar.getByRole('button').filter({ has: this.page.getByText(name, { exact: true }) })
       .or(bar.getByRole('button', { name, exact: true }));
   }
@@ -77,21 +70,21 @@ class Library {
 
   /** One deck, in either view. */
   tile(name) {
-    return this.main.locator('.grid > div, tbody tr').filter({ has: this.page.getByText(name, { exact: true }) });
+    return this.main.getByTestId('deck').filter({ has: this.page.getByText(name, { exact: true }) });
   }
 
   expectDeck(name, exists = true) { return expect(this.tile(name)).toHaveCount(exists ? 1 : 0); }
 
   async cardCount(name) {
-    const count = this.tile(name).getByText(/^\d+( cards)?$/);
+    const count = this.tile(name).getByTestId('card-count');
     return parseInt(await count.innerText(), 10);
   }
 
   openDeck(name) { return this.tile(name).click(); }
 
   async startNewDeck({ name, description, folder } = {}) {
-    await this.page.getByRole('button', { name: /^\+( New Deck)?$/ }).click();
-    const form = this.page.locator('form', { hasText: 'New Deck' });
+    await this.main.getByRole('button', { name: 'New deck' }).click();
+    const form = this.page.locator('form', { hasText: 'New deck' });
     if (name) await form.getByPlaceholder('Deck name').fill(name);
     if (description) await form.getByPlaceholder('Description (optional)').fill(description);
     if (folder) await form.locator('select').selectOption({ label: folder });
@@ -112,7 +105,6 @@ class Library {
   }
 
   async pressDelete(name) {
-    await this.tile(name).hover();
     await this.tile(name).getByTitle('Delete deck').click();
   }
 
@@ -133,14 +125,14 @@ class Library {
 
   /** folder: a folder's name, or null for "no folder". */
   async moveSelectedTo(folder) {
-    const opener = this.main.getByRole('button', { name: 'Move to Folder' });
+    const opener = this.main.getByRole('button', { name: 'Move to folder' });
     await opener.click();
-    await opener.locator('xpath=following-sibling::div').getByRole('button', { name: folder ?? 'No Folder', exact: true }).click();
+    await opener.locator('xpath=following-sibling::div').getByRole('button', { name: folder ?? 'No folder', exact: true }).click();
     await expect(opener).toBeHidden();
   }
 
   deleteSelected() {
-    return confirming(this.page, () => this.main.getByRole('button', { name: 'Delete', exact: true }).click());
+    return confirming(this.page, () => this.main.getByTestId('bulk').getByRole('button', { name: 'Delete', exact: true }).click());
   }
 
   // Undo and failures --------------------------------------------------------------------------------
@@ -157,13 +149,9 @@ class Library {
   /** 'grid' or 'list'. Desktop only. */
   setView(view) { return this.main.getByTitle(view === 'list' ? 'List view' : 'Grid view').click(); }
 
-  toggleTheme() {
-    return this.onPhone
-      ? this.main.getByRole('heading', { name: 'FlashCards' }).locator('xpath=..').getByRole('button').last().click()
-      : this.sidebar.getByTitle('Toggle dark mode').click();
-  }
+  toggleTheme() { return this.page.getByTitle('Toggle dark mode').click(); }
 
-  isDark() { return this.page.evaluate(() => document.documentElement.classList.contains('dark')); }
+  isDark() { return this.page.evaluate(() => document.documentElement.getAttribute('data-theme') === 'dark'); }
 }
 
 module.exports = { Library };
