@@ -310,3 +310,69 @@ test.describe('quiz', () => {
     await quiz.expectScreen('Deck not found');
   });
 });
+
+test.describe('learn mode', () => {
+  const key = (deckId) => `flashcard:session:learn:${deckId}`;
+  const stored = async (api, page, deckId) => JSON.parse(await api.storedInBrowser(page, key(deckId)));
+
+  test('a session goes on after cards were added to the deck', async ({ page, api, learn }) => {
+    const deck = await api.addDeck({ cards: FIVE.slice(0, 3) });
+    await learn.open(deck.id);
+    await learn.gotIt();
+    await learn.expectProgress({ known: 1, remaining: 2 });
+    await api.call('POST', `/api/decks/${deck.id}/cards`, { word: '四', translation: 'four' });
+    await page.reload();
+    await learn.expectProgress({ known: 1, remaining: 3 });
+    const { queueIds } = await stored(api, page, deck.id);
+    expect(queueIds.at(-1)).toBe((await api.card(deck.id, '四')).id);
+  });
+
+  test('a missed card returns at least three cards later', async ({ page, api, learn }) => {
+    const deck = await api.addDeck({ cards: Array.from({ length: 8 }, (_, i) => [`w${i}`, `t${i}`]) });
+    await learn.open(deck.id);
+    for (let i = 0; i < 12; i++) {
+      await learn.flipCard.waitFor();
+      const [head] = (await stored(api, page, deck.id)).queueIds;
+      await learn.stillLearning();
+      await expect.poll(async () => (await stored(api, page, deck.id)).queueIds.indexOf(head)).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  test('a double tap answers once; a failed save keeps the card until it is sent', async ({ page, api, learn }) => {
+    const deck = await api.addDeck({ cards: FIVE.slice(0, 3) });
+    await learn.open(deck.id);
+    const held = await hold(page, '**/api/sessions/learn');
+    await learn.flip();
+    await learn.answerButton(/Got it/).dblclick();
+    await expect(learn.answerButton(/Still learning/)).toBeDisabled();
+    held.release();
+    await learn.expectProgress({ known: 1, remaining: 2 });
+    expect(held.count).toBe(1);
+
+    await page.unroute('**/api/sessions/learn');
+    await page.route('**/api/sessions/learn', (route) => route.abort());
+    const word = await learn.current();
+    await learn.flip();
+    await learn.answerButton(/Got it/).click();
+    await expect(learn.problem()).toContainText('Your answer was not saved.');
+    await learn.expectProgress({ known: 1, remaining: 2 });
+    await page.unroute('**/api/sessions/learn');
+    await learn.retryButton().click();
+    await learn.expectProgress({ known: 2, remaining: 1 });
+    expect((await api.learnProgress(deck.id))[word]).toEqual([1, 1]);
+  });
+
+  test('no cards, deck missing, deck deleted during study', async ({ api, learn }) => {
+    await learn.open((await api.addDeck()).id);
+    await learn.expectScreen('No cards yet');
+    await learn.open(999999);
+    await learn.expectScreen('Deck not found');
+    const deck = await api.addDeck({ cards: FIVE.slice(0, 2) });
+    await learn.open(deck.id);
+    await learn.flipCard.waitFor();
+    await api.call('DELETE', `/api/decks/${deck.id}`);
+    await learn.flip();
+    await learn.answerButton(/Got it/).click();
+    await learn.expectScreen('Deck not found');
+  });
+});

@@ -73,6 +73,8 @@ class LearnStudy extends Study {
     await expect(button).toBeHidden();
   }
 
+  answerButton(name) { return this.page.getByRole('button', { name }); }
+
   /** Turns the card over if needed and answers it. */
   gotIt() { return this.answer(/Got it/); }
   stillLearning() { return this.answer(/Still learning/); }

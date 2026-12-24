@@ -1,10 +1,13 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getDeck, saveLearnResult } from '../api';
+import { getDeck, saveLearnResult, reason } from '../api';
 import FlipCard from '../components/Card/FlipCard';
 import ProgressBar from '../components/Shared/ProgressBar';
+import StudyStatus, { Notice } from '../components/Shared/StudyStatus';
+import { useLoad } from '../lib/useLoad';
+import { notAShortcut } from '../lib/keys';
 import { shuffleArray } from '../lib/shuffle';
-import { loadSession, saveSession, clearSession } from '../lib/sessionStorage';
+import { loadSession, saveSession } from '../lib/sessionStorage';
 
 export default function LearnMode() {
   const { id } = useParams();
@@ -13,18 +16,22 @@ export default function LearnMode() {
   const [queue, setQueue] = useState([]);
   const [known, setKnown] = useState([]);
   const [revealed, setRevealed] = useState(false);
-  const [done, setDone] = useState(false);
   const [totalCards, setTotalCards] = useState(0);
   const [shuffled, setShuffled] = useState(true);
   const [reversed, setReversed] = useState(false);
   const [originalOrder, setOriginalOrder] = useState([]);
-  const restored = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState(null); // { message, knewIt } of an answer that was not saved
+  const working = useRef(false);
 
-  useEffect(() => {
-    getDeck(id).then((data) => {
+  const { status, retry, setMissing } = useLoad(id, async () => {
+    const data = await getDeck(id);
+    return () => {
       setDeckName(data.name);
       setTotalCards(data.cards.length);
       setOriginalOrder(data.cards);
+      setRevealed(false);
+      setFailure(null);
 
       const session = loadSession('learn', id);
       const byId = new Map(data.cards.map((c) => [c.id, c]));
@@ -33,11 +40,12 @@ export default function LearnMode() {
       const canRestore = !session?.done
         && Array.isArray(queueIds) && Array.isArray(knownIds)
         && [...queueIds, ...knownIds].every((cardId) => byId.has(cardId))
-        && queueIds.length + knownIds.length === data.cards.length
         && queueIds.length > 0;
 
       if (canRestore) {
-        setQueue(queueIds.map((cardId) => byId.get(cardId)));
+        const saved = new Set([...queueIds, ...knownIds]);
+        const added = data.cards.filter((c) => !saved.has(c.id)); // to the deck, since the session began
+        setQueue([...queueIds.map((cardId) => byId.get(cardId)), ...added]);
         setKnown(knownIds.map((cardId) => byId.get(cardId)));
         setShuffled(!!session.shuffled);
         setReversed(!!session.reversed);
@@ -46,12 +54,13 @@ export default function LearnMode() {
         setKnown([]);
         setShuffled(true);
       }
-      restored.current = true;
-    });
-  }, [id]);
+    };
+  });
+
+  const done = !queue.length && known.length > 0;
 
   useEffect(() => {
-    if (!restored.current) return;
+    if (status !== 'ready') return;
     saveSession('learn', id, {
       queueIds: queue.map((c) => c.id),
       knownIds: known.map((c) => c.id),
@@ -59,7 +68,7 @@ export default function LearnMode() {
       reversed,
       done,
     });
-  }, [queue, known, shuffled, reversed, done, id]);
+  }, [status, queue, known, shuffled, reversed, done, id]);
 
   function toggleShuffle() {
     setQueue((q) => {
@@ -76,38 +85,57 @@ export default function LearnMode() {
     setShuffled(!shuffled);
   }
 
-  const respond = useCallback(async (knewIt) => {
+  async function respond(knewIt) {
     const card = queue[0];
-    if (!card) return;
-    await saveLearnResult({ deck_id: Number(id), card_id: card.id, knew_it: knewIt });
+    if (!card || working.current) return;
+    working.current = true;
+    setBusy(true);
+    setFailure(null);
+    try {
+      await saveLearnResult({ deck_id: Number(id), card_id: card.id, knew_it: knewIt });
+    } catch (e) {
+      // 404: the card or the deck has been deleted.
+      if (e.response?.status !== 404) return setFailure({ message: `Your answer was not saved. ${reason(e)}`, knewIt });
+      if (await getDeck(id).then(() => false, (err) => err.response?.status === 404)) return setMissing();
+      setRevealed(false);
+      setTotalCards((n) => n - 1);
+      return setQueue((q) => q.slice(1));
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
     const remaining = queue.slice(1);
     if (knewIt) {
-      setKnown(k => [...k, card]);
+      setKnown((k) => [...k, card]);
     } else {
-      const pos = Math.floor(Math.random() * (remaining.length + 1));
-      remaining.splice(pos, 0, card);
+      // Not again at once: after at least three other cards, or last when there are fewer.
+      const earliest = Math.min(3, remaining.length);
+      remaining.splice(earliest + Math.floor(Math.random() * (remaining.length - earliest + 1)), 0, card);
     }
     setRevealed(false);
-    if (remaining.length === 0) {
-      setDone(true);
-      clearSession('learn', id);
-    } else {
-      setQueue(remaining);
-    }
-  }, [queue, id]);
+    setQueue(remaining);
+  }
 
   // Keyboard shortcuts: Space to reveal, 1 = still learning, 2 = got it
   useEffect(() => {
     function onKey(e) {
+      if (status !== 'ready' || !queue.length || notAShortcut(e)) return;
       if (e.key === ' ') { e.preventDefault(); setRevealed(r => !r); }
       if (e.key === '1' && revealed) respond(false);
       if (e.key === '2' && revealed) respond(true);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [revealed, respond]);
+  });
 
-  if (!queue.length && !done) return <div className="flex items-center justify-center h-screen text-gray-400">Loading…</div>;
+  if (status !== 'ready') return <StudyStatus status={status} onRetry={retry} deckId={id} />;
+  if (!queue.length && !done) {
+    return (
+      <Notice title="No cards yet" actions={[['Back to Deck', () => navigate(`/decks/${id}`)]]}>
+        Add some cards to this deck to learn them.
+      </Notice>
+    );
+  }
 
   if (done) {
     return (
@@ -123,7 +151,6 @@ export default function LearnMode() {
               onClick={() => {
                 setQueue(shuffled ? shuffleArray(known) : originalOrder.filter((c) => known.some((k) => k.id === c.id)));
                 setKnown([]);
-                setDone(false);
                 setRevealed(false);
               }}
               className="flex-1 py-2.5 rounded-xl bg-indigo-500 text-white hover:bg-indigo-600 text-sm font-medium"
@@ -146,6 +173,7 @@ export default function LearnMode() {
           <div className="flex items-center gap-3">
             <span className="text-sm text-gray-400 dark:text-gray-500">{known.length}/{totalCards} known</span>
             <button
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => setReversed((r) => !r)}
               className={`text-sm px-3 py-1 rounded-lg border transition-colors ${
                 reversed
@@ -156,6 +184,7 @@ export default function LearnMode() {
               {reversed ? 'B→A' : 'A→B'}
             </button>
             <button
+              onMouseDown={(e) => e.preventDefault()}
               onClick={toggleShuffle}
               className={`text-sm px-3 py-1 rounded-lg border transition-colors ${
                 shuffled
@@ -185,14 +214,16 @@ export default function LearnMode() {
           <div className="flex gap-4 mt-6 justify-center">
             <button
               onClick={() => respond(false)}
-              className="flex-1 max-w-48 py-3 rounded-2xl border-2 border-red-200 dark:border-red-800 text-red-500 dark:text-red-400 font-medium hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+              disabled={busy}
+              className="disabled:opacity-50 flex-1 max-w-48 py-3 rounded-2xl border-2 border-red-200 dark:border-red-800 text-red-500 dark:text-red-400 font-medium hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
             >
               <span className="text-xs block text-red-300 dark:text-red-600">press 1</span>
               Still learning
             </button>
             <button
               onClick={() => respond(true)}
-              className="flex-1 max-w-48 py-3 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
+              disabled={busy}
+              className="disabled:opacity-50 flex-1 max-w-48 py-3 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 font-semibold hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-colors"
             >
               <span className="text-xs block text-emerald-300 dark:text-emerald-600">press 2</span>
               Got it
@@ -200,6 +231,12 @@ export default function LearnMode() {
           </div>
         ) : (
           <p className="text-center text-sm text-gray-400 dark:text-gray-500 mt-6">Click or press Space to reveal · 1 = still learning · 2 = got it</p>
+        )}
+        {failure && (
+          <p role="alert" className="text-center text-sm text-red-500 mt-3">
+            {failure.message}{' '}
+            <button onClick={() => respond(failure.knewIt)} disabled={busy} className="underline">Retry</button>
+          </p>
         )}
       </div>
     </div>
