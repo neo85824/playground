@@ -203,56 +203,46 @@ describe('send now', () => {
   });
 });
 
-describe('known defects, expected to change', () => {
-  // Should be a 400. Today it is stored, shows "-" as its time, and never goes out.
-  defect('a time that is not a date is refused', async () => {
+describe('input that is refused or left alone', () => {
+  // Used to be stored, shown with "-" as its time, and never sent.
+  test('a time that is not a date is refused', async () => {
     expectError(await api.post(URL).send({ message: 'm', scheduled_at: 'not a date' }), 400);
     const n = await create();
     expectError(await api.patch(`${URL}/${n.id}`).send({ scheduled_at: 'not a date' }), 400);
     expect(await read(n.id)).toMatchObject({ next_fire_at: n.next_fire_at });
   });
 
-  // Should be a 400. Today "" silently unschedules it and null is a 500 page with a stack trace.
-  defect.each([[''], [null]])('the time cannot be cleared with %j', async (scheduled_at) => {
+  // "" used to unschedule it silently and null was a 500.
+  test.each([[''], [null]])('the time cannot be cleared with %j', async (scheduled_at) => {
     const n = await create();
     expectError(await api.patch(`${URL}/${n.id}`).send({ scheduled_at }), 400);
     expect(await read(n.id)).toMatchObject({ next_fire_at: n.next_fire_at });
   });
 
-  // Should be a 400. Discord refuses empty messages, so today it fails and is tried again every minute, for ever.
-  defect('a message cannot be blank, when creating or editing', async () => {
+  // Discord refuses empty messages, so one of these used to be tried every minute, for ever.
+  test('a message cannot be blank, when creating or editing', async () => {
     expectError(await api.post(URL).send({ message: '  \n ', scheduled_at: inMinutes(5) }), 400);
     const n = await create();
     expectError(await api.patch(`${URL}/${n.id}`).send({ message: '' }), 400);
   });
 
-  // Should be a 400, not a 500 page with a stack trace.
-  defect('a message that is not text is refused', async () => {
+  test('a message that is not text is refused', async () => {
     expectError(await api.post(URL).send({ message: { a: 1 }, scheduled_at: inMinutes(5) }), 400);
   });
 
-  // Should be a 400. Today it is stored, and once due it is sent every minute (see the scheduler tests).
-  defect.each([[-5], ['abc'], [0.5]])('a repeat interval of %j is refused', async (repeat_interval_min) => {
+  // Used to be stored, and sent every minute once due.
+  test.each([[-5], ['abc'], [0.5]])('a repeat interval of %j is refused', async (repeat_interval_min) => {
     expectError(await api.post(URL).send({ message: 'm', scheduled_at: inMinutes(5), repeat_interval_min }), 400);
   });
 
-  // Should be a 400; the app has no label for anything but 0, 1 and 2.
-  defect.each([['high'], [7], [-1]])('priority %j is refused', async (priority) => {
+  // The app has no label for anything but 0, 1 and 2.
+  test.each([['high'], [7], [-1]])('priority %j is refused', async (priority) => {
     expectError(await api.post(URL).send({ message: 'm', scheduled_at: inMinutes(5), priority }), 400);
   });
 
-  // Discord's limit is 2000 characters. Should be refused up front or sent in parts, never sent whole and rejected.
-  defect('text over the Discord limit is never sent in one piece', async () => {
-    const res = await api.post(URL).send({ title: 'long', message: '長'.repeat(2500), scheduled_at: inMinutes(5) });
-    if (res.status === 400) return expectError(res, 400);
-    await api.post(`${URL}/${res.body.id}/fire`);
-    expect(discord.sent.length).toBeGreaterThan(1);
-    for (const call of discord.sent) expect(call.body.content.length).toBeLessThanOrEqual(2000);
-  });
-
   // The app's edit form always sends the original time back. That should not move the next send of a repeating
-  // one; today fixing a typo sets it to the first time, long past, and it goes out within a minute.
-  defect('saving a repeating one with its time unchanged keeps the next send', async () => {
+  // one; fixing a typo used to set it to the first time, long past, and it went out within a minute.
+  test('saving a repeating one with its time unchanged keeps the next send', async () => {
     const n = await create({ scheduled_at: inMinutes(-600), repeat_interval_min: 60 });
     const next = inMinutes(25);
     set(n.id, 'next_fire_at', next);
@@ -262,10 +252,89 @@ describe('known defects, expected to change', () => {
     expect(res.body).toMatchObject({ message: 'typo fixed', next_fire_at: next });
   });
 
-  // Should be ISO 8601 with a Z like every other time; today "send now" writes "YYYY-MM-DD HH:MM:SS".
-  defect('"send now" stores the time in the same format as the scheduler', async () => {
+  // "send now" used to write "YYYY-MM-DD HH:MM:SS".
+  test('"send now" stores the time in the same format as the scheduler', async () => {
     const n = await create();
     await api.post(`${URL}/${n.id}/fire`);
     expect((await read(n.id)).last_sent_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$/);
+  });
+
+  test('editing the text of a sent one does not send it again', async () => {
+    const n = await create({ scheduled_at: inMinutes(-5) });
+    set(n.id, 'status', 'sent');
+    expect((await api.patch(`${URL}/${n.id}`).send({ message: 'typo fixed' })).body)
+      .toMatchObject({ status: 'sent', message: 'typo fixed', next_fire_at: n.next_fire_at });
+    // The edit form sends every field back, the unchanged time included.
+    expect((await api.patch(`${URL}/${n.id}`).send({ title: null, message: 'again', scheduled_at: n.scheduled_at, repeat_interval_min: null, priority: 0 })).body)
+      .toMatchObject({ status: 'sent', message: 'again', scheduled_at: n.scheduled_at, next_fire_at: n.next_fire_at });
+  });
+
+  // The edit form works in whole minutes, so it sends a stored time back without its seconds.
+  test('a time sent back without its seconds counts as unchanged', async () => {
+    const n = await create({ scheduled_at: '2030-05-01T10:20:42.500Z', repeat_interval_min: 60 });
+    set(n.id, 'next_fire_at', '2030-05-02T03:20:42Z');
+    expect((await api.patch(`${URL}/${n.id}`).send({ scheduled_at: '2030-05-01T10:20:00.000Z' })).body)
+      .toMatchObject({ scheduled_at: n.scheduled_at, next_fire_at: '2030-05-02T03:20:42Z' });
+    expect((await api.patch(`${URL}/${n.id}`).send({ scheduled_at: '2030-05-01T10:21:00.000Z' })).body)
+      .toMatchObject({ scheduled_at: '2030-05-01T10:21:00.000Z', next_fire_at: '2030-05-01T10:21:00.000Z' });
+  });
+
+  test('a stored time in the old SQLite format is recognised as unchanged', async () => {
+    const n = await create({ repeat_interval_min: 60 });
+    set(n.id, 'scheduled_at', '2030-05-01 10:20:00');
+    set(n.id, 'next_fire_at', '2030-05-03 10:20:00');
+    expect((await api.patch(`${URL}/${n.id}`).send({ scheduled_at: '2030-05-01T10:20:00.000Z' })).body)
+      .toMatchObject({ next_fire_at: '2030-05-03 10:20:00' });
+  });
+
+  // Times without a zone have always meant UTC to the scheduler, whatever the server's own zone is.
+  test.each([
+    ['2030-01-15T09:30:00Z', '2030-01-15T09:30:00Z'],
+    ['2030-01-15T09:30Z', '2030-01-15T09:30Z'],
+    ['2030-01-15T09:30:00.123456Z', '2030-01-15T09:30:00.123456Z'],
+    ['2030-01-15T17:30:00+08:00', '2030-01-15T09:30:00.000Z'],
+    ['2030-01-15T17:30+0800', '2030-01-15T09:30:00.000Z'],
+    ['2030-01-15T09:30', '2030-01-15T09:30:00.000Z'],
+    ['2030-01-15 09:30:00', '2030-01-15T09:30:00.000Z'],
+    ['2030-01-15', '2030-01-15T00:00:00.000Z'],
+    ['2028-02-29T00:00:00Z', '2028-02-29T00:00:00Z'],
+  ])('the time %s is stored as %s', async (sent, stored) => {
+    expect(await create({ scheduled_at: sent })).toMatchObject({ scheduled_at: stored, next_fire_at: stored });
+  });
+
+  test.each([['2030-02-30T10:00:00Z'], ['2030-13-01T10:00:00Z'], ['2030-01-15T25:00:00Z'], ['Jan 15 2030 10:00'], ['1'], [1893456000000], ['now']])(
+    'the time %j is refused', async (scheduled_at) => {
+      expectError(await api.post(URL).send({ message: 'm', scheduled_at }), 400);
+    });
+
+  test('the longest text and title, and the longest repeat, are accepted; one more is not', async () => {
+    const most = { message: '長'.repeat(8000), title: 't'.repeat(256), repeat_interval_min: 525600 };
+    expect(await create(most)).toMatchObject(most);
+    for (const over of [{ message: '長'.repeat(8001) }, { title: 't'.repeat(257) }, { repeat_interval_min: 525601 }, { title: 5 }]) {
+      expectError(await api.post(URL).send({ message: 'm', scheduled_at: inMinutes(5), ...over }), 400);
+    }
+  });
+
+  test('numbers sent as text still work, as they always did', async () => {
+    expect(await create({ repeat_interval_min: '30', priority: '2' })).toMatchObject({ repeat_interval_min: 30, priority: 2 });
+  });
+
+  test('a refused edit changes nothing', async () => {
+    const n = await create({ title: 't', repeat_interval_min: 60, priority: 1 });
+    for (const bad of [{ message: null }, { repeat_interval_min: -1 }, { priority: 3 }, { title: 'new', message: ' ' }]) {
+      expectError(await api.patch(`${URL}/${n.id}`).send(bad), 400);
+    }
+    expect(await read(n.id)).toEqual(n);
+  });
+});
+
+describe('known defects, expected to change', () => {
+  // Discord's limit is 2000 characters. Should be refused up front or sent in parts, never sent whole and rejected.
+  defect('text over the Discord limit is never sent in one piece', async () => {
+    const res = await api.post(URL).send({ title: 'long', message: '長'.repeat(2500), scheduled_at: inMinutes(5) });
+    if (res.status === 400) return expectError(res, 400);
+    await api.post(`${URL}/${res.body.id}/fire`);
+    expect(discord.sent.length).toBeGreaterThan(1);
+    for (const call of discord.sent) expect(call.body.content.length).toBeLessThanOrEqual(2000);
   });
 });

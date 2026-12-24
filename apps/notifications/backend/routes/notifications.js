@@ -1,6 +1,7 @@
 const express = require('express');
 const db = require('../db');
 const { send } = require('../discord');
+const { parseReminder, sameTime } = require('../validate');
 
 const router = express.Router();
 
@@ -14,21 +15,13 @@ router.get('/', (req, res) => {
 });
 
 router.post('/', (req, res) => {
-  const { title, message, scheduled_at, repeat_interval_min, priority } = req.body;
-  if (!message) return res.status(400).json({ error: 'message required' });
-  if (!scheduled_at) return res.status(400).json({ error: 'scheduled_at required' });
+  const { values, error } = parseReminder(req.body);
+  if (error) return res.status(400).json({ error });
 
   const result = db.prepare(`
     INSERT INTO notifications (title, message, scheduled_at, repeat_interval_min, priority, next_fire_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `).run(
-    title || null,
-    message,
-    scheduled_at,
-    repeat_interval_min || null,
-    priority ?? 0,
-    scheduled_at
-  );
+    VALUES (@title, @message, @scheduled_at, @repeat_interval_min, @priority, @scheduled_at)
+  `).run(values);
 
   res.status(201).json(db.prepare('SELECT * FROM notifications WHERE id = ?').get(result.lastInsertRowid));
 });
@@ -37,26 +30,23 @@ router.patch('/:id', (req, res) => {
   const n = db.prepare('SELECT * FROM notifications WHERE id = ?').get(req.params.id);
   if (!n) return res.status(404).json({ error: 'not found' });
 
-  const { title, message, scheduled_at, repeat_interval_min, priority } = req.body;
-  const newScheduled = scheduled_at ?? n.scheduled_at;
-  // Only reset next_fire_at when scheduled_at explicitly changes — otherwise keep
-  // the current next_fire_at so repeating intervals aren't disrupted
-  const newNextFire = scheduled_at !== undefined ? scheduled_at : n.next_fire_at;
+  const { values, error } = parseReminder(req.body, { partial: true });
+  if (error) return res.status(400).json({ error });
+
+  // The edit form sends the time back even when only the text changed. Only a different time may move the
+  // next send (of a repeating one) or bring a sent one back to life.
+  const moved = values.scheduled_at !== undefined && !sameTime(values.scheduled_at, n.scheduled_at);
+  if (!moved) delete values.scheduled_at;
+  const row = { ...n, ...values };
+  if (moved) row.next_fire_at = row.scheduled_at;
+  if (moved || n.status !== 'sent') row.status = 'pending';
 
   db.prepare(`
     UPDATE notifications
-    SET title = ?, message = ?, scheduled_at = ?, repeat_interval_min = ?,
-        priority = ?, next_fire_at = ?, status = 'pending'
-    WHERE id = ?
-  `).run(
-    title !== undefined ? (title || null) : n.title,
-    message ?? n.message,
-    newScheduled,
-    repeat_interval_min !== undefined ? (repeat_interval_min || null) : n.repeat_interval_min,
-    priority !== undefined ? priority : n.priority,
-    newNextFire,
-    req.params.id
-  );
+    SET title = @title, message = @message, scheduled_at = @scheduled_at, repeat_interval_min = @repeat_interval_min,
+        priority = @priority, next_fire_at = @next_fire_at, status = @status
+    WHERE id = @id
+  `).run(row);
 
   res.json(db.prepare('SELECT * FROM notifications WHERE id = ?').get(req.params.id));
 });
@@ -75,7 +65,7 @@ router.post('/:id/fire', async (req, res) => {
 
   try {
     await send(n.title, n.message);
-    db.prepare(`UPDATE notifications SET last_sent_at = datetime('now') WHERE id = ?`).run(n.id);
+    db.prepare(`UPDATE notifications SET last_sent_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`).run(n.id);
     res.json({ fired: true });
   } catch (err) {
     res.status(502).json({ error: err.message });
