@@ -20,11 +20,19 @@ export const getCards = (deckId) => api.get(`/decks/${deckId}/cards`).then(r => 
 export const addCard = (deckId, data) => api.post(`/decks/${deckId}/cards`, data).then(r => r.data);
 export const updateCard = (id, data) => api.put(`/cards/${id}`, data).then(r => r.data);
 export const deleteCard = (id) => api.delete(`/cards/${id}`).then(r => r.data);
-export const importCSV = (deckId, file) => {
+/** What to tell the user about a request that failed. */
+export const reason = (e) => e.response?.data?.error
+  || (e.response ? `The server answered with error ${e.response.status}.` : 'Could not reach the server.');
+
+const upload = (fields) => {
   const form = new FormData();
-  form.append('file', file);
-  return api.post(`/decks/${deckId}/import`, form).then(r => r.data);
+  for (const [name, value] of Object.entries(fields)) if (value) form.append(name, value);
+  return form;
 };
+export const previewImport = (deckId, { file, text, encoding }) =>
+  api.post(`/decks/${deckId}/import/preview`, file ? upload({ encoding, file }) : { text }).then(r => r.data);
+export const importCSV = (deckId, file, { skipDuplicates, encoding } = {}) =>
+  api.post(`/decks/${deckId}/import`, upload({ encoding, skip_duplicates: skipDuplicates && '1', file })).then(r => r.data);
 export const getDeckProgress = (deckId) => api.get(`/decks/${deckId}/progress`).then(r => r.data);
 
 export const saveLearnResult = (data) => api.post('/sessions/learn', data).then(r => r.data);
@@ -33,15 +41,3 @@ export const saveQuizResult = (data) => api.post('/sessions/quiz', data).then(r 
 export const reviewCard = (id, quality) => api.post(`/cards/${id}/review`, { quality }).then(r => r.data);
 export const getDueCards = (deckId) => api.get(`/decks/${deckId}/due`).then(r => r.data);
 export const exportDeckCSV = (deckId) => `/api/decks/${deckId}/export`;
-
-export const pasteImport = (deckId, pairs) =>
-  api.post(`/decks/${deckId}/cards`, null, { params: { bulk: true } })
-    .catch(() => null); // bulk handled client-side via individual calls
-
-export const bulkAddCards = async (deckId, pairs) => {
-  const results = [];
-  for (const p of pairs) {
-    results.push(await api.post(`/decks/${deckId}/cards`, p).then(r => r.data));
-  }
-  return results;
-};

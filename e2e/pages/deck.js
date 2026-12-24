@@ -108,18 +108,36 @@ class Deck {
 
   // Import and export --------------------------------------------------------------------------------
 
-  async pasteImport(text) {
+  importPreview() { return this.dialog.getByTestId('import-preview'); }
+  importButton() { return this.dialog.getByRole('button', { name: /^Import(ing…| \d+ cards?)?$/ }); }
+  importResult() { return this.dialog.getByRole('status'); }
+
+  async startPaste(text) {
     await this.toolbar.getByRole('button', { name: 'Paste Text' }).click();
-    await this.dialog.locator('textarea').fill(text);
-    await this.dialog.getByRole('button', { name: /^Import/ }).click();
+    if (text !== undefined) await this.dialog.locator('textarea').fill(text);
+  }
+
+  async chooseFile(content, name = 'cards.csv') {
+    await this.toolbar.getByRole('button', { name: 'Import CSV' }).click();
+    await this.dialog.locator('input[type="file"]').setInputFiles({ name, mimeType: 'text/csv', buffer: Buffer.from(content) });
+  }
+
+  /** Imports what the open dialog previews, and closes it. */
+  async confirmImport() {
+    await this.importButton().click();
+    await expect(this.importResult()).toBeVisible();
+    await this.dialog.getByRole('button', { name: 'Done' }).click();
     await expect(this.dialog).toBeHidden();
   }
 
+  async pasteImport(text) {
+    await this.startPaste(text);
+    await this.confirmImport();
+  }
+
   async importCsv(content) {
-    await this.toolbar.getByRole('button', { name: 'Import CSV' }).click();
-    await this.dialog.locator('input[type="file"]').setInputFiles({ name: 'cards.csv', mimeType: 'text/csv', buffer: Buffer.from(content) });
-    await this.dialog.getByRole('button', { name: 'Import', exact: true }).click();
-    await expect(this.dialog).toBeHidden();
+    await this.chooseFile(content);
+    await this.confirmImport();
   }
 
   /** Downloads the deck: { fileName, content }. */

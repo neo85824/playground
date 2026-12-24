@@ -1,51 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getDeck, updateDeck, addCard, updateCard, deleteCard, bulkAddCards, exportDeckCSV } from '../api';
+import { getDeck, updateDeck, addCard, updateCard, deleteCard, exportDeckCSV } from '../api';
 import CSVImportModal from '../components/Deck/CSVImportModal';
+import ImportPreview, { ImportButtons, useImport } from '../components/Deck/ImportPreview';
 
 function PasteImportModal({ deckId, onClose, onImported }) {
   const [text, setText] = useState('');
-  const [preview, setPreview] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState(null);
-
-  function stripQuotes(field) {
-    const trimmed = (field || '').trim();
-    if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
-      return trimmed.slice(1, -1).replace(/""/g, '"');
-    }
-    return trimmed;
-  }
-
-  function parsePairs(raw) {
-    return raw.split('\n')
-      .map(line => {
-        const parts = line.includes('\t') ? line.split('\t') : line.split(',');
-        const word = stripQuotes(parts[0]);
-        const translation = stripQuotes(parts[1]);
-        return word && translation ? { word, translation } : null;
-      })
-      .filter(Boolean);
-  }
-
-  function handleChange(val) {
-    setText(val);
-    setPreview(parsePairs(val).slice(0, 5));
-  }
-
-  async function handleImport() {
-    const pairs = parsePairs(text);
-    if (!pairs.length) return;
-    setLoading(true);
-    await bulkAddCards(deckId, pairs);
-    setResult(pairs.length);
-    setLoading(false);
-    onImported();
-  }
+  const state = useImport(deckId, text.trim() ? { text } : null, onImported);
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl w-full max-w-md p-6">
+      <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto">
         <div className="flex justify-between items-center mb-4">
           <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-100">Paste Text</h2>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl">×</button>
@@ -56,34 +21,14 @@ function PasteImportModal({ deckId, onClose, onImported }) {
         <textarea
           autoFocus
           value={text}
-          onChange={e => handleChange(e.target.value)}
+          onChange={e => setText(e.target.value)}
+          disabled={state.importing || !!state.result}
           rows={8}
           placeholder={'hello\thola\ngoodbye\tadiós'}
           className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-xl px-3 py-2 text-sm font-mono outline-none focus:border-indigo-400 resize-none"
         />
-        {preview.length > 0 && (
-          <div className="mt-3 space-y-1">
-            <p className="text-xs text-gray-400 dark:text-gray-500">Preview ({preview.length} of {parsePairs(text).length}):</p>
-            {preview.map((p, i) => (
-              <div key={i} className="flex gap-3 text-xs bg-gray-50 dark:bg-gray-700 rounded px-3 py-1.5">
-                <span className="flex-1 text-gray-700 dark:text-gray-200">{p.word}</span>
-                <span className="flex-1 text-gray-500 dark:text-gray-400">{p.translation}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        {result && <p className="mt-3 text-sm text-emerald-600 font-medium">Imported {result} cards!</p>}
-        <div className="flex gap-3 mt-5">
-          <button onClick={onClose} className="flex-1 py-2 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 text-sm">
-            {result ? 'Close' : 'Cancel'}
-          </button>
-          {!result && (
-            <button onClick={handleImport} disabled={preview.length === 0 || loading}
-              className="flex-1 py-2 rounded-lg bg-indigo-500 text-white text-sm font-medium hover:bg-indigo-600 disabled:opacity-50">
-              {loading ? 'Importing…' : `Import ${parsePairs(text).length || ''} cards`}
-            </button>
-          )}
-        </div>
+        <ImportPreview state={state} />
+        <ImportButtons state={state} onClose={onClose} />
       </div>
     </div>
   );
@@ -387,10 +332,10 @@ export default function DeckView() {
       </div>
 
       {showImport && (
-        <CSVImportModal deckId={id} onClose={() => setShowImport(false)} onImported={() => { setShowImport(false); load(); }} />
+        <CSVImportModal deckId={id} onClose={() => setShowImport(false)} onImported={load} />
       )}
       {showPaste && (
-        <PasteImportModal deckId={id} onClose={() => setShowPaste(false)} onImported={() => { setShowPaste(false); load(); }} />
+        <PasteImportModal deckId={id} onClose={() => setShowPaste(false)} onImported={load} />
       )}
     </div>
   );

@@ -1,13 +1,12 @@
 const express = require('express');
 const multer = require('multer');
-const csv = require('csv-parser');
 const fs = require('fs');
 const path = require('path');
 const db = require('../db');
 const { today } = require('../day');
 const { isText, absent, exists, isOptionalRef, queryCount } = require('../checks');
 const { withIntervals } = require('../sm2');
-const { addCards } = require('../importCards');
+const { ENCODINGS, parseCards, previewFor, addCards } = require('../importCards');
 const { deleteDeck, restoreDeck } = require('../restore');
 
 const router = express.Router();
@@ -138,54 +137,49 @@ router.post('/:id/cards/bulk', (req, res) => {
   res.status(201).json(addCards(Number(req.params.id), cards, { skipDuplicates: skipDuplicates === true }));
 });
 
-router.post('/:id/import', upload.single('file'), (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'file required' });
-
+/**
+ * Reads the uploaded file (or `text`) with the parser and hands the result to `use`. The upload is removed
+ * whatever happens. Express 4 does not catch what an async handler throws, so everything is caught here.
+ */
+async function withParsed(req, res, text, use) {
   const deckId = req.params.id;
   const findDeck = () => db.prepare('SELECT id FROM decks WHERE id = ?').get(deckId);
-  let removed = false;
-  const removeUpload = () => {
-    if (!removed) fs.rm(req.file.path, { force: true }, () => {});
-    removed = true;
-  };
-  const noDeck = () => res.status(404).json({ error: 'deck not found' });
-  // Nothing thrown inside a stream event reaches Express: caught here, or the whole server exits.
-  const fail = (err) => {
-    removeUpload();
+  try {
+    const encoding = req.body?.encoding || undefined;
+    if (encoding && !ENCODINGS.includes(encoding)) return res.status(400).json({ error: `encoding must be one of ${ENCODINGS.join(', ')}` });
+    if (!findDeck()) return res.status(404).json({ error: 'deck not found' });
+    let input = text;
+    if (req.file) {
+      const chunks = [];
+      for await (const chunk of fs.createReadStream(req.file.path)) chunks.push(chunk);
+      input = Buffer.concat(chunks);
+    }
+    const parsed = await parseCards(input, { encoding });
+    // The deck may have been deleted while the file was being read.
+    if (!findDeck()) return res.status(404).json({ error: 'deck not found' });
+    res.json(use(Number(deckId), parsed));
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ error: err.message });
     console.error(`[Flashcard] import into deck ${deckId} failed:`, err);
-    if (!res.headersSent) res.status(500).json({ error: 'import failed' });
-  };
-  if (!findDeck()) {
-    removeUpload();
-    return noDeck();
+    res.status(500).json({ error: 'import failed' });
+  } finally {
+    if (req.file) fs.rm(req.file.path, { force: true }, () => {});
   }
+}
 
-  const rows = [];
-  let skipped = 0;
-  fs.createReadStream(req.file.path)
-    .on('error', fail)
-    // Excel's "CSV UTF-8" starts with a byte order mark, which would hide the first header.
-    .pipe(csv({ mapHeaders: ({ header }) => header.replace(/^\uFEFF/, '').trim().toLowerCase() }))
-    .on('data', (row) => {
-      const word = (row.word || '').trim();
-      const translation = (row.translation || '').trim();
-      if (word && translation) rows.push({ word, translation });
-      else if (Object.values(row).some((value) => value.trim())) skipped += 1;
-    })
-    .on('end', () => {
-      try {
-        removeUpload();
-        // The deck may have been deleted while the file was being read.
-        if (!findDeck()) return noDeck();
-        if (rows.length === 0) return res.json({ imported: 0, skipped });
+// What an import would do. Takes a file, or { text } as pasted.
+router.post('/:id/import/preview', upload.single('file'), (req, res) => {
+  const { text } = req.body || {};
+  if (!req.file && typeof text !== 'string') return res.status(400).json({ error: 'file or text required' });
+  withParsed(req, res, text, previewFor);
+});
 
-        addCards(deckId, rows);
-        res.json({ imported: rows.length, skipped });
-      } catch (err) {
-        fail(err);
-      }
-    })
-    .on('error', fail);
+router.post('/:id/import', upload.single('file'), (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'file required' });
+  withParsed(req, res, undefined, (deckId, { rows, skipped }) => {
+    const added = addCards(deckId, rows, { skipDuplicates: req.body.skip_duplicates === '1' });
+    return { imported: added.imported, skipped: skipped.length + added.skipped };
+  });
 });
 
 // Cards due for spaced repetition today: reviews, longest overdue first, then the ones never reviewed.

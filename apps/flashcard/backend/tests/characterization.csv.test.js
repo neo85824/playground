@@ -90,7 +90,7 @@ describe('import', () => {
     expect(pairs(await cardsOf(deck.id))).toEqual(expected);
   });
 
-  test.each([['an empty file', ''], ['only a header', 'word,translation\n'], ['other columns', 'front,back\na,b\n']])(
+  test.each([['an empty file', ''], ['only a header', 'word,translation\n'], ['only one column', 'front\na\n']])(
     '%s imports nothing and is not an error', async (_, csv) => {
       const deck = await newDeck();
       const res = await importCsv(deck.id, csv);
