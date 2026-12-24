@@ -24,4 +24,14 @@ db.exec(`
   );
 `);
 
+// Delivery retries. retry_for names the occurrence (next_fire_at) the other three belong to, so that a time
+// changed by a version that does not know these columns is not held back by old failures.
+for (const column of ['attempts INTEGER DEFAULT 0', 'last_error TEXT', 'retry_at DATETIME', 'retry_for']) {
+  try {
+    db.exec(`ALTER TABLE notifications ADD COLUMN ${column}`);
+  } catch (err) {
+    if (!/duplicate column/.test(err.message)) throw err;
+  }
+}
+
 module.exports = db;

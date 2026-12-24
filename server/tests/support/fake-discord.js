@@ -6,6 +6,8 @@
  *   const discord = fakeDiscord();        // before the backend sends anything
  *   discord.sent                          // [{ method, path, authorization, body }] in order of arrival
  *   discord.answer(500)                   // status for the following requests; 'reset' drops the connection
+ *   discord.answer(429, { retry_after: 9 })   // ...with these fields in the reply
+ *   discord.answer((call) => 500)         // decided per request; 'hang' never answers
  *   discord.hold() / discord.release()    // keep requests waiting, then answer them all
  *   discord.reset(); await discord.close()
  */
@@ -24,8 +26,9 @@ function fakeDiscord() {
 
   const sent = [];
   let mode = 200;
+  let extra = {};
   let held = null;
-  const reply = () => (mode === 200 ? { id: '1' } : { message: `fake Discord error ${mode}`, retry_after: 0.01 });
+  const reply = (status) => (status === 200 ? { id: '1' } : { message: `fake Discord error ${status}`, retry_after: 0.01, ...extra });
 
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -35,10 +38,12 @@ function fakeDiscord() {
         method: req.method, path: req.url, authorization: req.headers.authorization,
         body: JSON.parse(Buffer.concat(chunks).toString('utf8') || 'null'),
       });
+      const status = typeof mode === 'function' ? mode(sent.at(-1)) : mode;
       if (held) await held.promise;
-      if (mode === 'reset') return req.socket.destroy();
-      res.writeHead(mode, { 'content-type': 'application/json' });
-      res.end(JSON.stringify(reply()));
+      if (status === 'reset') return req.socket.destroy();
+      if (status === 'hang') return;
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(reply(status)));
     });
   });
   const listening = new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -68,10 +73,10 @@ function fakeDiscord() {
   return {
     sent,
     ready: () => listening,
-    answer: (next) => { mode = next; },
+    answer: (next, fields = {}) => { mode = next; extra = fields; },
     hold: () => { held = {}; held.promise = new Promise((resolve) => { held.resolve = resolve; }); },
     release,
-    reset() { release(); mode = 200; sent.length = 0; },
+    reset() { release(); mode = 200; extra = {}; sent.length = 0; },
     async close() {
       release();
       https.request = real.https; http.request = real.http; globalThis.fetch = real.fetch;

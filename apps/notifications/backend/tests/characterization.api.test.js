@@ -4,7 +4,7 @@
  */
 process.env.DB_PATH = ':memory:';
 const { fakeDiscord } = require('../../../../server/tests/support/fake-discord');
-const { defect, appWith, expectError, storedTime } = require('../../../../server/tests/support/characterization');
+const { appWith, expectError, storedTime } = require('../../../../server/tests/support/characterization');
 
 const discord = fakeDiscord();
 const request = require('supertest');
@@ -328,9 +328,9 @@ describe('input that is refused or left alone', () => {
   });
 });
 
-describe('known defects, expected to change', () => {
-  // Discord's limit is 2000 characters. Should be refused up front or sent in parts, never sent whole and rejected.
-  defect('text over the Discord limit is never sent in one piece', async () => {
+describe('long text', () => {
+  // Discord's limit is 2000 characters: refused up front or sent in parts, never sent whole and rejected.
+  test('text over the Discord limit is never sent in one piece', async () => {
     const res = await api.post(URL).send({ title: 'long', message: '長'.repeat(2500), scheduled_at: inMinutes(5) });
     if (res.status === 400) return expectError(res, 400);
     await api.post(`${URL}/${res.body.id}/fire`);

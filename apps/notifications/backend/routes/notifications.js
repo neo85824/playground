@@ -1,6 +1,6 @@
 const express = require('express');
 const db = require('../db');
-const { send } = require('../discord');
+const scheduler = require('../scheduler');
 const { parseReminder, sameTime } = require('../validate');
 
 const router = express.Router();
@@ -44,7 +44,8 @@ router.patch('/:id', (req, res) => {
   db.prepare(`
     UPDATE notifications
     SET title = @title, message = @message, scheduled_at = @scheduled_at, repeat_interval_min = @repeat_interval_min,
-        priority = @priority, next_fire_at = @next_fire_at, status = @status
+        priority = @priority, next_fire_at = @next_fire_at, status = @status,
+        attempts = 0, last_error = NULL, retry_at = NULL, retry_for = NULL
     WHERE id = @id
   `).run(row);
 
@@ -60,12 +61,8 @@ router.delete('/:id', (req, res) => {
 });
 
 router.post('/:id/fire', async (req, res) => {
-  const n = db.prepare('SELECT * FROM notifications WHERE id = ?').get(req.params.id);
-  if (!n) return res.status(404).json({ error: 'not found' });
-
   try {
-    await send(n.title, n.message);
-    db.prepare(`UPDATE notifications SET last_sent_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?`).run(n.id);
+    if (!(await scheduler.sendNow(req.params.id))) return res.status(404).json({ error: 'not found' });
     res.json({ fired: true });
   } catch (err) {
     res.status(502).json({ error: err.message });

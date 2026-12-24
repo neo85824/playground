@@ -6,7 +6,7 @@ process.env.DB_PATH = ':memory:';
 jest.mock('node-cron', () => ({ schedule: jest.fn(() => ({ start() {}, stop() {} })) }));
 
 const { fakeDiscord } = require('../../../../server/tests/support/fake-discord');
-const { defect, storedTime } = require('../../../../server/tests/support/characterization');
+const { storedTime } = require('../../../../server/tests/support/characterization');
 
 const discord = fakeDiscord();
 const cron = require('node-cron');
@@ -118,14 +118,18 @@ test.each([[500], ['reset']])('when Discord fails (%s) both kinds stay due and g
   expect([read(once), read(repeating)]).toMatchObject(before.map(({ status, last_sent_at, next_fire_at }) => ({ status, last_sent_at, next_fire_at })));
 
   discord.reset();
+  // A failed send waits a minute or more before the next try: let that time pass.
+  const realNow = Date.now;
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 2 * MINUTE);
   expect((await tick()).sort()).toEqual(['once', 'repeating']);
   expect(read(once).status).toBe('sent');
   expect(read(repeating).status).toBe('pending');
+  clock.mockRestore();
 });
 
-describe('known defects, expected to change', () => {
-  // A slow answer from Discord should not lead to a second copy. Today every tick that passes meanwhile sends it again.
-  defect('a tick that starts while the previous one is still sending does not send twice', async () => {
+describe('once, and on time', () => {
+  // Every tick that passed while Discord was slow to answer used to send it again.
+  test('a tick that starts while the previous one is still sending does not send twice', async () => {
     add({});
     discord.hold();
     const first = job();
@@ -137,24 +141,24 @@ describe('known defects, expected to change', () => {
     expect(sentTexts()).toEqual(['m']);
   });
 
-  // "Daily at 08:00" should stay at 08:00. Today the next time is counted from when it was sent, so a late or slow
-  // send moves every later one.
-  defect('a repeating one that goes out late keeps its original rhythm', async () => {
+  // "Daily at 08:00" stays at 08:00. The next time used to be counted from when it was sent, so a late or slow
+  // send moved every later one.
+  test('a repeating one that goes out late keeps its original rhythm', async () => {
     const next = at(-10);
     const id = add({ repeat: 1440, next });
     await tick();
     expect(Math.abs(storedTime(read(id).next_fire_at) - (Date.parse(next) + 1440 * MINUTE))).toBeLessThan(1000);
   });
 
-  // Should fail when it is created (see the API tests), and must not be sent every minute if such a row exists.
-  defect('a bad repeat interval does not send the same thing every minute', async () => {
+  // Refused when it is created (see the API tests); a row that already exists must not be sent every minute.
+  test('a bad repeat interval does not send the same thing every minute', async () => {
     add({ repeat: -5 });
     expect(await tick()).toEqual(['m']);
     expect(await tick()).toEqual([]);
   });
 
-  // One message Discord will never accept should be given up on (and shown as failed), not tried every minute for ever.
-  defect('a message Discord rejects as invalid is not tried for ever', async () => {
+  // A message Discord will never accept is given up on and shown as failed, not tried every minute for ever.
+  test('a message Discord rejects as invalid is not tried for ever', async () => {
     add({});
     discord.answer(400);
     for (let i = 0; i < 20; i++) await job();

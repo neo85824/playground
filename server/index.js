@@ -48,7 +48,18 @@ app.get('*', (req, res) => {
 
 app.use(errorHandler);
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Playground running on http://localhost:${PORT}`);
   scheduler.start();
 });
+
+// A deploy stops the old process: finish the send in progress and save it first. In the container node is
+// process 1, which ignores these signals unless it handles them.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, async () => {
+    console.log(`[Server] ${signal}: stopping`);
+    const closed = new Promise((resolve) => server.close(resolve));
+    await Promise.race([Promise.all([closed, scheduler.stop()]), new Promise((resolve) => setTimeout(resolve, 12000))]);
+    process.exit(0);
+  });
+}

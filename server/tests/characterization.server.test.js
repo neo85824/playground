@@ -155,6 +155,22 @@ describe('APIs on an old-format database', () => {
   }, 10000);
 });
 
+// A deploy stops the old server with SIGTERM; in the container it is process 1, where that does nothing unhandled.
+test.each(['SIGTERM', 'SIGINT'])('%s makes the server finish and exit by itself', async (signal) => {
+  const port = await freePort();
+  const env = { ...process.env, PORT: String(port), DB_PATH: path.join(dir, 'signal-n.db'), FLASHCARD_DB_PATH: path.join(dir, 'signal-f.db') };
+  const child = spawn(process.execPath, ['-r', path.join(root, 'e2e/support/no-network.cjs'), path.join(root, 'server/index.js')], { cwd: root, env });
+  const exited = new Promise((resolve) => child.once('exit', (code, by) => resolve({ code, by })));
+  const health = request(`http://127.0.0.1:${port}`);
+  for (const giveUp = Date.now() + 8000; ;) {
+    try { if ((await health.get('/api/health')).status === 200) break; } catch { /* not up yet */ }
+    if (child.exitCode !== null || Date.now() > giveUp) throw new Error('server did not start');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  child.kill(signal);
+  expect(await exited).toEqual({ code: 0, by: null });
+}, 10000);
+
 describe('bad requests', () => {
   test('a malformed JSON body is a JSON 400', async () => {
     expectError(await api.post('/api/decks').type('json').send('{bad'), 400);
