@@ -5,7 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const db = require('../db');
 const { today } = require('../day');
-const { isText, absent, exists, isOptionalRef } = require('../checks');
+const { isText, absent, exists, isOptionalRef, queryCount } = require('../checks');
+const { withIntervals } = require('../sm2');
 
 const router = express.Router();
 
@@ -14,27 +15,39 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 });
 
-router.get('/', (req, res) => {
-  const { folder_id } = req.query;
-  let query = `
-    SELECT d.*, COUNT(c.id) as card_count
+/** Decks with their counts: all of them, or those that match `where`. */
+function decksWithCounts(where, params = {}) {
+  return db.prepare(`
+    SELECT d.*, COUNT(c.id) AS card_count,
+      COUNT(CASE WHEN c.due_date <= @today THEN 1 END) AS due_count,
+      COUNT(CASE WHEN c.id IS NOT NULL AND c.due_date IS NULL THEN 1 END) AS new_count,
+      MIN(CASE WHEN c.due_date > @today THEN c.due_date END) AS next_due_date,
+      (SELECT strftime('%Y-%m-%dT%H:%M:%SZ', MAX(at)) FROM (
+        SELECT MAX(datetime(reviewed_at)) AS at FROM review_log WHERE deck_id = d.id
+        UNION ALL SELECT MAX(datetime(created_at)) FROM learn_sessions WHERE deck_id = d.id
+        UNION ALL SELECT MAX(datetime(created_at)) FROM quiz_results WHERE deck_id = d.id
+      )) AS last_studied_at
     FROM decks d
     LEFT JOIN cards c ON c.deck_id = d.id
-  `;
-  const params = [];
-  if (folder_id !== undefined) {
-    query += folder_id === 'null' ? ' WHERE d.folder_id IS NULL' : ' WHERE d.folder_id = ?';
-    if (folder_id !== 'null') params.push(folder_id);
-  }
-  query += ' GROUP BY d.id ORDER BY d.created_at DESC, d.id DESC';
-  res.json(db.prepare(query).all(...params));
+    ${where}
+    GROUP BY d.id ORDER BY d.created_at DESC, d.id DESC
+  `).all({ ...params, today: today() });
+}
+
+const cardsOf = (deckId) => db.prepare('SELECT * FROM cards WHERE deck_id = ? ORDER BY position, id').all(deckId);
+
+router.get('/', (req, res) => {
+  const { folder_id } = req.query;
+  if (folder_id === undefined) return res.json(decksWithCounts(''));
+  if (typeof folder_id !== 'string') return res.status(400).json({ error: 'folder_id must be one folder' });
+  if (folder_id === 'null') return res.json(decksWithCounts('WHERE d.folder_id IS NULL'));
+  res.json(decksWithCounts('WHERE d.folder_id = @folder', { folder: folder_id }));
 });
 
 router.get('/:id', (req, res) => {
-  const deck = db.prepare('SELECT * FROM decks WHERE id = ?').get(req.params.id);
+  const [deck] = decksWithCounts('WHERE d.id = @id', { id: req.params.id });
   if (!deck) return res.status(404).json({ error: 'deck not found' });
-  deck.cards = db.prepare('SELECT * FROM cards WHERE deck_id = ? ORDER BY position, id').all(req.params.id);
-  res.json(deck);
+  res.json({ ...deck, cards: cardsOf(req.params.id).map(withIntervals) });
 });
 
 /** A sentence about a deck's description or folder that cannot be stored, or null. */
@@ -154,14 +167,17 @@ router.post('/:id/import', upload.single('file'), (req, res) => {
     .on('error', fail);
 });
 
-// Cards due for spaced repetition today (or never reviewed)
+// Cards due for spaced repetition today: reviews, longest overdue first, then the ones never reviewed.
 router.get('/:id/due', (req, res) => {
+  const limit = queryCount(req.query.limit, -1); // SQLite: no limit
+  if (limit === null) return res.status(400).json({ error: 'limit must be a whole number from 0 to 1000' });
   const cards = db.prepare(`
     SELECT * FROM cards
     WHERE deck_id = ? AND (due_date IS NULL OR due_date <= ?)
-    ORDER BY due_date ASC, id ASC
-  `).all(req.params.id, today());
-  res.json(cards);
+    ORDER BY due_date IS NULL, due_date, CASE WHEN due_date IS NULL THEN position END, id
+    LIMIT ?
+  `).all(req.params.id, today(), limit);
+  res.json(cards.map(withIntervals));
 });
 
 // Export deck as CSV

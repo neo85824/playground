@@ -209,7 +209,7 @@ describe('spaced repetition', () => {
     expectError(await api.post(`/api/cards/${MISSING}/review`).send({ quality: 4 }), 404);
   });
 
-  test('due: never reviewed first, then the longest overdue; nothing from the future', async () => {
+  test('due: the longest overdue first, then never reviewed; nothing from the future', async () => {
     const deck = await newDeck();
     const [today] = inDays(0);
     const dueDates = { today, future: inDays(2)[0], overdue: '2001-01-01', newA: null, tieA: '2020-05-05', tieB: '2020-05-05', newB: null };
@@ -221,8 +221,8 @@ describe('spaced repetition', () => {
 
     const res = await api.get(`/api/decks/${deck.id}/due`);
     expect(res.status).toBe(200);
-    expect(words(res.body)).toEqual(['newA', 'newB', 'overdue', 'tieA', 'tieB', 'today']);
-    expect(res.body[0]).toMatchObject({
+    expect(words(res.body)).toEqual(['overdue', 'tieA', 'tieB', 'today', 'newA', 'newB']);
+    expect(res.body[4]).toMatchObject({
       id: expect.any(Number), deck_id: deck.id, word: 'newA', translation: '狗', position: 3,
       ease_factor: 2.5, interval_days: 0, repetitions: 0, due_date: null,
     });

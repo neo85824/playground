@@ -94,3 +94,7 @@ test('decks in one folder made within the same second are newest first too', asy
   db.prepare("UPDATE decks SET created_at = '2026-01-01 00:00:00'").run();
   expect((await api.get(`/api/decks?folder_id=${folder.id}`)).body.map((d) => d.id)).toEqual([b.id, a.id]);
 });
+
+test('asking for two folders at once is a 400', async () => {
+  expectError(await api.get('/api/decks?folder_id=1&folder_id=2'), 400);
+});

@@ -12,6 +12,12 @@ const exists = (table, id) => ['number', 'string'].includes(typeof id)
 /** A reference that may be left empty: no value at all, or an existing row. */
 const isOptionalRef = (table, id) => !id || exists(table, id);
 
+/** A small count from a query string, `fallback` when it is left out, null when it is not one. */
+function queryCount(value, fallback) {
+  if (value === undefined) return fallback;
+  return typeof value === 'string' && /^\d+$/.test(value) && Number(value) <= 1000 ? Number(value) : null;
+}
+
 /** A calendar date as it is stored. Years past 9999 are written with a sign and six digits. */
 function isDate(value) {
   if (typeof value !== 'string' || !/^(\d{4}|[+-]\d{6})-\d\d-\d\d$/.test(value)) return false;
@@ -36,4 +42,4 @@ function scheduleError(body) {
   return null;
 }
 
-module.exports = { isText, absent, exists, isOptionalRef, scheduleError };
+module.exports = { isText, absent, exists, isOptionalRef, queryCount, scheduleError };

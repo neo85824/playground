@@ -13,6 +13,7 @@ const flashcardFolderRoutes = require('../apps/flashcard/backend/routes/folders'
 const flashcardDeckRoutes = require('../apps/flashcard/backend/routes/decks');
 const flashcardCardRoutes = require('../apps/flashcard/backend/routes/cards');
 const flashcardSessionRoutes = require('../apps/flashcard/backend/routes/sessions');
+const flashcardStudyRoutes = require('../apps/flashcard/backend/routes/study');
 
 const app = express();
 const PORT = process.env.PORT || 3002;
@@ -27,6 +28,7 @@ app.use('/api/folders', flashcardFolderRoutes);
 app.use('/api/decks', flashcardDeckRoutes);
 app.use('/api/cards', flashcardCardRoutes);
 app.use('/api/sessions', flashcardSessionRoutes);
+app.use('/api/study', flashcardStudyRoutes);
 
 const notificationsDist = path.join(__dirname, '../apps/notifications/frontend/dist');
 app.use('/notifications', express.static(notificationsDist));

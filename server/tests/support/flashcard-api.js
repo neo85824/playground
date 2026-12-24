@@ -12,6 +12,7 @@ const app = appWith({
   '/api/decks': require(`${backend}/routes/decks`),
   '/api/cards': require(`${backend}/routes/cards`),
   '/api/sessions': require(`${backend}/routes/sessions`),
+  '/api/study': require(`${backend}/routes/study`),
 });
 const api = request(app);
 

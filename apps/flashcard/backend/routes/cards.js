@@ -2,29 +2,9 @@ const express = require('express');
 const db = require('../db');
 const { today, addDays } = require('../day');
 const { isText, absent, scheduleError } = require('../checks');
+const { gradeCard, withIntervals } = require('../sm2');
 
 const router = express.Router();
-
-function sm2(quality, repetitions, easeFactor, intervalDays) {
-  let reps = repetitions;
-  let ef = easeFactor;
-  let interval = intervalDays;
-
-  if (quality >= 3) {
-    if (reps === 0) interval = 1;
-    else if (reps === 1) interval = 6;
-    else interval = Math.round(interval * ef);
-    reps++;
-  } else {
-    reps = 0;
-    interval = 1;
-  }
-
-  ef = ef + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02));
-  ef = Math.max(1.3, Math.round(ef * 1000) / 1000);
-
-  return { repetitions: reps, easeFactor: ef, intervalDays: interval };
-}
 
 router.put('/:id', (req, res) => {
   const { word, translation, position, ease_factor, interval_days, repetitions, due_date } = req.body;
@@ -73,7 +53,7 @@ router.post('/:id/review', (req, res) => {
   }
   const card = grade.immediate(req.params.id, quality);
   if (!card) return res.status(404).json({ error: 'card not found' });
-  res.json({ ...card, nextReview: card.due_date });
+  res.json({ ...withIntervals(card), nextReview: card.due_date });
 });
 
 /** Schedules the card and records the grade. Returns the card as it now is, or null for an unknown id. */
@@ -81,12 +61,7 @@ const grade = db.transaction((id, quality) => {
   const card = db.prepare('SELECT * FROM cards WHERE id = ?').get(id);
   if (!card) return null;
 
-  const { repetitions, easeFactor, intervalDays } = sm2(
-    quality,
-    card.repetitions ?? 0,
-    card.ease_factor ?? 2.5,
-    card.interval_days ?? 0
-  );
+  const { repetitions, easeFactor, intervalDays } = gradeCard(card, quality);
 
   const dueDate = addDays(today(), intervalDays);
 
