@@ -223,6 +223,18 @@ export default function Home() {
                 </div>
               )}
               {!empty && <Strip reminders={pending} now={now} />}
+              <div className="side-add">
+                <label className="label" htmlFor="side-line">Type a reminder, then press Enter</label>
+                <input
+                  className="input" id="side-line" autoComplete="off" placeholder="drink water tomorrow 9am"
+                  onKeyDown={(e) => {
+                    // Enter also ends the composing of Chinese and Japanese text.
+                    if (e.key !== 'Enter' || e.nativeEvent.isComposing || !e.target.value.trim()) return;
+                    setForm({ text: e.target.value });
+                    e.target.value = '';
+                  }}
+                />
+              </div>
             </div>
 
             <div className="split-main">
@@ -276,7 +288,7 @@ export default function Home() {
       </div>
 
       {form && (
-        <NotificationForm initial={form.initial} newTime={form.newTime} onSubmit={save} onClose={() => setForm(null)} />
+        <NotificationForm initial={form.initial} newTime={form.newTime} text={form.text} onSubmit={save} onClose={() => setForm(null)} />
       )}
     </div>
   );

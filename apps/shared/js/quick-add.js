@@ -267,7 +267,8 @@ const MINUTE_ZH = `(?:(半)(?!價|小時|個)|([一三])刻|${S}(\\d{1,2}|[二�
 const CLOCKS = [
   [`([ap])m(?:${S}(\\d{1,2}):(\\d{2})|(\\d{1,2}))(?![\\d:])(?!\\.\\d)`, (m) => meridiem(m[2] ?? m[4], m[3], m[1])],
   [`(\\d{1,2})[:.](\\d{2})(?::\\d{2})?${S}([ap])(?:m|\\.m\\.?)${W}`, (m) => meridiem(m[1], m[2], m[3])],
-  [`(\\d{1,2}):(\\d{2})(?::\\d{2}(?:\\.\\d{1,6})?)?(?!\\d)`, (m) => hourMinute(+m[1], +m[2], m[1].length === 2 && +m[1] < 10 ? 'exact' : 'written')],
+  [`(\\d{1,2}):(\\d{2})(?::\\d{2}(?:\\.\\d{1,6})?)?(?!\\d)`, (m, s) => (REFERENCE.test(s.slice(Math.max(0, m.index - 12), m.index))
+    ? null : hourMinute(+m[1], +m[2], m[1].length === 2 && +m[1] < 10 ? 'exact' : 'written'))],
   [`(\\d{1,2})${S}([ap])(?:m|\\.m\\.?)${W}`, (m) => meridiem(m[1], 0, m[2])],
   [`(?:12${S})?(noon|midday|midnight)${W}`, (m) => ({ minutes: m[1] === 'midnight' ? DAY_MIN : 720, how: 'exact' })],
   [`(?:at${SP}|@${S})?(\\d{1,2})${S}o'?${S}clock${W}`, (m) => bareHour(m[1], 0)],
@@ -282,6 +283,9 @@ const CLOCKS = [
     return whole ? clock : { ...clock, weak: han ? (/^一/.test(m[1]) && m[1].length === 1 ? 'near' : 'edge') : undefined };
   }],
 ].map(([source, build]) => ({ pattern: new RegExp(source, 'y'), build }));
+
+/** "chapter 3:16", "ratio 4:30": numbers with a colon that point to a place, not a time. */
+const REFERENCE = /(?:^|[^a-z])(?:chapter|verse|section|page|ratio|scale|score)\s{1,3}$/;
 
 const AT_HOUR = new RegExp(`(?:at${SP}|@${S})(\\d{1,2})(?![\\d%°])`, 'y');
 /** "look at 8 photos", "at 8 percent", "at 12 Main Street" */

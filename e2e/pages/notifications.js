@@ -58,7 +58,7 @@ class Notifications {
   /** What the form says about a time that has passed. */
   pastNote() { return this.form.getByTestId('past-note'); }
   repeatSwitch() { return this.form.getByTestId('repeat-track'); }
-  saveButton() { return this.form.getByRole('button', { name: /^(Save reminder|Save changes|Saving…)$/ }); }
+  saveButton() { return this.form.getByRole('button', { name: /^(Save reminder|Save and send now|Save changes|Saving…)$/ }); }
 
   item(message) {
     return this.rows.filter({ has: this.page.getByText(message, { exact: true }) });
@@ -82,9 +82,18 @@ class Notifications {
 
   /** Starts a new notification without saving it. Fields that are left out keep their default. */
   async startNew(fields = {}) {
-    await this.page.getByRole('button', { name: /New reminder/ }).click();
+    await this.openNew();
+    // A new reminder shows its fields as lines of a summary; a tap opens the exact field.
+    for (const name of ['message', 'when', 'repeat', 'priority', 'title']) await this.form.getByTestId(`row-${name}`).click();
     await this.fill(fields);
   }
+
+  /** The form for a new reminder, as it opens: one line to type in. */
+  async openNew() {
+    await this.page.getByRole('button', { name: /New reminder/ }).click();
+  }
+
+  quickField() { return this.form.getByLabel('What and when'); }
 
   /** when: Asia/Taipei wall time, "2027-01-15T09:30". repeatMinutes: null turns repeating off. */
   async fill({ message, title, when, repeatMinutes, priority }) {
@@ -106,7 +115,7 @@ class Notifications {
     else await custom.fill(String(minutes));
   }
 
-  submit() { return this.form.getByRole('button', { name: /^(Save reminder|Save changes)$/ }).click(); }
+  submit() { return this.form.getByRole('button', { name: /^(Save reminder|Save and send now|Save changes)$/ }).click(); }
 
   expectFormOpen() { return expect(this.form).toBeVisible(); }
   expectFormClosed() { return expect(this.form).toBeHidden(); }

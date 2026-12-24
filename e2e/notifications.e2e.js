@@ -531,3 +531,69 @@ test.describe('with nothing scheduled', () => {
     await expect(page.getByText('Nothing scheduled')).toBeVisible();
   });
 });
+
+test.describe('one line for what and when', () => {
+  const nextDay = (time) => taipei(`${new Date(Date.now() + 32 * 3600_000).toISOString().slice(0, 10)}T${time}`);
+
+  for (const [typed, message, time, repeat] of [
+    ['drink water tomorrow 9am', 'drink water', '09:00', null],
+    ['明天早上九點喝水', '喝水', '09:00', null],
+    ['every day tomorrow 21:30 寫日記', '寫日記', '21:30', 1440],
+  ]) {
+    test(`reads "${typed}", shows it, then saves it`, async ({ page, notifications, api }) => {
+      const tag = unique('q');
+      await notifications.open();
+      await notifications.openNew();
+      await notifications.quickField().fill(`${typed} ${tag}`);
+      await expect(page.locator('.understood')).toContainText(time);
+      await expect(page.getByTestId('row-message')).toContainText(`${message} ${tag}`);
+      await expect(page.getByTestId('row-repeat')).toContainText(repeat ? 'Every day' : 'Once');
+      await notifications.submit();
+      await notifications.expectFormClosed();
+      expect(await api.notification(`${message} ${tag}`)).toMatchObject({ scheduled_at: nextDay(time), repeat_interval_min: repeat });
+    });
+  }
+
+  test('says that a line without a time goes at once, on the button too', async ({ page, notifications, api }) => {
+    const message = unique('no time here');
+    await notifications.open();
+    await notifications.openNew();
+    await notifications.quickField().fill(message);
+    await expect(page.locator('.understood')).toContainText('goes as soon as you save');
+    await page.getByRole('button', { name: 'Save and send now' }).click();
+    await notifications.expectFormClosed();
+    await expect.poll(async () => (await api.notification(message)) !== undefined).toBe(true);
+  });
+
+  test('saves nothing for a time that has gone by, until one is chosen', async ({ page, notifications, api }) => {
+    const tag = unique('late');
+    await page.clock.setFixedTime(new Date(taipei('2027-03-10T12:00')));
+    await notifications.open();
+    await notifications.openNew();
+    await notifications.quickField().fill(`today 9am ${tag}`);
+    await expect(page.locator('.understood')).toContainText('has already passed');
+    await notifications.submit();
+    await expect(page.locator('form').getByRole('alert')).toContainText('Choose a time');
+    await notifications.expectFormOpen();
+
+    await page.getByRole('button', { name: /Tomorrow/ }).last().click();
+    await expect(page.locator('.understood')).toContainText('08:00');
+    await notifications.submit();
+    await notifications.expectFormClosed();
+    const saved = (await api.notifications()).find((n) => n.message.includes(tag));
+    expect(saved.scheduled_at).toBe(taipei('2027-03-11T08:00'));
+  });
+
+  test('what was corrected by hand stays when the line changes', async ({ page, notifications, api }) => {
+    const tag = unique('mine');
+    await notifications.open();
+    await notifications.openNew();
+    await notifications.quickField().fill('tomorrow 9am first words');
+    await page.getByTestId('row-message').click();
+    await page.getByPlaceholder('What should the notification say?').fill(tag);
+    await notifications.quickField().fill('tomorrow 10am other words');
+    await notifications.submit();
+    await notifications.expectFormClosed();
+    expect(await api.notification(tag)).toMatchObject({ scheduled_at: nextDay('10:00') });
+  });
+});
