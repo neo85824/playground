@@ -119,7 +119,8 @@ function duration(ms) {
 /** Repeat rule in words. Whole days also say at what time: "Every day at 08:00", "Every Monday at 09:30". */
 export function describeRepeat(minutes, at) {
   const every = Number(minutes);
-  if (!every || every < 0) return 'Once';
+  // The scheduler sends anything else once.
+  if (!Number.isInteger(every) || every < 1 || every > 525600) return 'Once';
   const date = parseStamp(at);
   const clock = date ? ` at ${formatTime(date)}` : '';
   if (every % 10080 === 0) {
@@ -130,6 +131,7 @@ export function describeRepeat(minutes, at) {
   if (every % 1440 === 0) return every === 1440 ? `Every day${clock}` : `Every ${every / 1440} days${clock}`;
   if (every % 60 === 0) return every === 60 ? 'Every hour' : `Every ${every / 60} hours`;
   if (every < 60) return every === 1 ? 'Every minute' : `Every ${every} min`;
+  if (every > 1440) return `Every ${every} min`; // duration() would round this to whole days
   return `Every ${duration(every * MINUTE) ?? `${every} min`}`.replace(/^(Every \d+ h)$/, `Every ${every} min`);
 }
 

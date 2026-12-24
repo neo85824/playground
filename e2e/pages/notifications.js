@@ -25,6 +25,18 @@ class Notifications {
     await expect(this.page.getByText('Loading...')).toBeHidden();
   }
 
+  /** What a row says about a delivery that failed. */
+  failure(message) { return this.item(message).getByTestId('failure'); }
+
+  /** How the list words the repeat rule. */
+  repeatText(message) { return this.item(message).getByText(/^(Once|Every\b.*|Daily)$/); }
+
+  button(message, name) { return this.item(message).getByRole('button', { name }); }
+  startEdit(message) { return this.button(message, 'Edit').click(); }
+  /** The value in the date and time field of the open form. */
+  whenField() { return this.form.locator('input[type="datetime-local"]'); }
+  saveButton() { return this.form.getByRole('button', { name: /^(Create|Save Changes|Saving\.\.\.)$/ }); }
+
   item(message) {
     return this.rows.filter({ has: this.page.getByText(message, { exact: true }) });
   }

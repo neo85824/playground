@@ -201,3 +201,210 @@ test.describe('sending now', () => {
     await expect.poll(async () => (await api.notification(message)).last_sent_at).toBeTruthy();
   });
 });
+
+/** Everything stored about one reminder. */
+const stored = async (api, message) => ({ ...(await api.notification(message)) });
+
+test.describe('saving the form without changes', () => {
+  // What a row can hold after years of different versions. None of it may be "tidied" by looking at it.
+  const OLD_ROWS = {
+    'a time with seconds': { next_fire_at: '2027-04-01T00:00:45.500Z' },
+    'a time without a zone': { next_fire_at: '2027-04-02 01:02:03' },
+    'a time with an offset': { next_fire_at: '2027-04-03T10:00:30+08:00' },
+    'a time that cannot be read': { next_fire_at: 'next week' },
+    'spaces around title and message': { next_fire_at: '2027-04-04T00:00:00Z', title: '  Padded  ', pad: '  ' },
+    'a repeat that has moved on': { scheduled_at: '2026-12-01T00:00:00Z', next_fire_at: '2027-04-05T00:00:00Z', repeat_interval_min: 1440 },
+    'a repeat nobody could have meant': { next_fire_at: '2027-04-06T00:00:00Z', repeat_interval_min: 0.5 },
+    'a priority out of range': { next_fire_at: '2027-04-07T00:00:00Z', priority: 7 },
+    'failures so far': { next_fire_at: '2027-04-08T00:00:00Z', attempts: 3, last_error: 'Could not reach Discord', retry_at: '2027-04-08T00:05:00Z' },
+  };
+  for (const [what, { pad = '', ...row }] of Object.entries(OLD_ROWS)) {
+    test(`changes nothing: ${what}`, async ({ page, notifications, api }) => {
+      const message = unique(what);
+      api.storeNotification({ ...row, message: `${message}${pad}` });
+      const before = await stored(api, `${message}${pad}`);
+      const writes = [];
+      page.on('request', (request) => { if (request.method() !== 'GET') writes.push(request.method()); });
+
+      await notifications.open();
+      await notifications.startEdit(message);
+      await notifications.submit();
+      await notifications.expectFormClosed();
+
+      expect(writes).toEqual([]);
+      expect(await stored(api, `${message}${pad}`)).toEqual(before);
+    });
+  }
+
+  test('changing only the text keeps the time to the second', async ({ notifications, api }) => {
+    const [message, changed] = [unique('before'), unique('after')];
+    api.storeNotification({ message, next_fire_at: '2027-04-09T00:00:45Z' });
+    await notifications.open();
+    await notifications.edit(message, { message: changed });
+    expect(await api.notification(changed)).toMatchObject({ scheduled_at: '2027-04-09T00:00:45Z', next_fire_at: '2027-04-09T00:00:45Z' });
+  });
+});
+
+test.describe('on a device in New York', () => {
+  test.use({ timezoneId: 'America/New_York' });
+
+  test('the form shows Taipei time and saving it unchanged keeps it', async ({ page, notifications, api }) => {
+    const message = unique('unchanged abroad');
+    await api.addNotification({ message, when: '2027-05-01T09:00' });
+    await notifications.open();
+    await notifications.startEdit(message);
+    await expect(notifications.whenField()).toHaveValue('2027-05-01T09:00');
+    await expect(page.locator('form')).toContainText('Taipei');
+    await notifications.submit();
+    await notifications.expectFormClosed();
+    expect(new Date((await api.notification(message)).next_fire_at).toISOString()).toBe(taipei('2027-05-01T09:00'));
+  });
+
+  test('a time typed there is a Taipei time, for new and edited reminders', async ({ notifications, api }) => {
+    const message = unique('typed abroad');
+    await notifications.open();
+    await notifications.create({ message, when: '2027-05-02T09:00' });
+    expect(new Date((await api.notification(message)).next_fire_at).toISOString()).toBe(taipei('2027-05-02T09:00'));
+    await notifications.edit(message, { when: '2027-05-03T00:30' });
+    expect(new Date((await api.notification(message)).next_fire_at).toISOString()).toBe(taipei('2027-05-03T00:30'));
+  });
+});
+
+test.describe('a reminder that keeps failing', () => {
+  test('shows the reason, the number of tries and the next try', async ({ notifications, api }) => {
+    const message = unique('failing');
+    api.storeNotification({
+      message, next_fire_at: '2026-12-01T00:00:00Z', attempts: 6, last_error: 'Discord had a problem (error 503)',
+      retry_at: '2027-01-15T02:30:00Z',
+    });
+    await notifications.open();
+    const failure = notifications.failure(message);
+    await expect(failure).toContainText('Discord had a problem (error 503)');
+    await expect(failure).toContainText('Tries: 6');
+    await expect(failure).toContainText('Next try: Jan 15, 10:30 AM');
+  });
+
+  test('says when no further try will be made', async ({ notifications, api }) => {
+    const message = unique('rejected');
+    api.storeNotification({ message, next_fire_at: '2026-12-01T00:00:00Z', attempts: 10, last_error: 'Discord rejected the message' });
+    await notifications.open();
+    await expect(notifications.failure(message)).toContainText('Tries: 10');
+    await expect(notifications.failure(message)).toContainText('Not trying again');
+  });
+
+  test('a repeating one that gave up a turn says why and when it tries next', async ({ notifications, api }) => {
+    const message = unique('moved on');
+    api.storeNotification({ message, repeat_interval_min: 1440, next_fire_at: '2027-01-16T00:00:00Z', last_error: 'Could not reach Discord' });
+    await notifications.open();
+    await expect(notifications.failure(message)).toContainText('Could not reach Discord');
+    await expect(notifications.failure(message)).toContainText('Next try: Jan 16, 08:00 AM');
+    await expect(notifications.failure(message)).not.toContainText('Tries');
+  });
+
+  test('says nothing on a reminder that is fine', async ({ notifications, api }) => {
+    const message = unique('fine');
+    await api.addNotification({ message, when: '2027-01-17T09:00' });
+    await notifications.open();
+    await expect(notifications.failure(message)).toHaveCount(0);
+  });
+});
+
+test('words the repeat rule', async ({ notifications, api }) => {
+  const rules = [[undefined, 'Once'], [100, 'Every 1 h 40 min'], [1440, 'Every day at 08:00'], [10080, 'Every Friday at 08:00']];
+  const rows = rules.map(([minutes, text]) => ({ message: unique('rule'), minutes, text }));
+  for (const { message, minutes } of rows) await api.addNotification({ message, when: '2027-01-15T08:00', repeatMinutes: minutes });
+  await notifications.open();
+  for (const { message, text } of rows) await expect(notifications.repeatText(message)).toHaveText(text);
+});
+
+test('the form promises nothing about quiet hours', async ({ page, notifications }) => {
+  await notifications.open();
+  await notifications.startNew();
+  await expect(page.locator('form')).not.toContainText(/quiet hours|acknowledged/i);
+});
+
+test.describe('while something is running, and when it fails', () => {
+  /** Holds every request to `url` with this method until release() is called, then answers it with `reply`. */
+  async function hold(page, url, method, reply) {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let count = 0;
+    await page.route(url, async (route) => {
+      if (route.request().method() !== method) return route.fallback();
+      count += 1;
+      await gate;
+      return reply ? route.fulfill(reply) : route.continue();
+    });
+    return { release, count: () => count };
+  }
+  const BROKEN = { status: 500, json: { error: 'Something went wrong on the server.' } };
+  const told = (page) => page.waitForEvent('dialog').then(async (dialog) => {
+    const text = dialog.message();
+    await dialog.accept();
+    return text;
+  });
+
+  test('send now: both buttons of the row wait, others do not', async ({ page, notifications, api }) => {
+    const [message, other] = [unique('sending'), unique('other')];
+    await api.addNotification({ message, when: '2027-02-08T10:00' });
+    await api.addNotification({ message: other, when: '2027-02-08T11:00' });
+    await notifications.open();
+    const held = await hold(page, '**/api/notifications/*/fire', 'POST');
+    await notifications.button(message, /Send now|\.\.\./).first().click();
+    await expect(notifications.item(message).locator('button:disabled')).toHaveCount(2);
+    await expect(notifications.item(other).locator('button:disabled')).toHaveCount(0);
+    held.release();
+    await expect(notifications.item(message).locator('button:disabled')).toHaveCount(0);
+    expect(held.count()).toBe(1);
+  });
+
+  test('cancel: waits, then says why it failed and keeps the reminder', async ({ page, notifications, api }) => {
+    const message = unique('stubborn');
+    await api.addNotification({ message, when: '2027-02-09T10:00' });
+    await notifications.open();
+    const held = await hold(page, '**/api/notifications/*', 'DELETE', BROKEN);
+    await notifications.cancel(message);
+    await expect(notifications.item(message).locator('button:disabled')).toHaveCount(2);
+    const text = told(page);
+    held.release();
+    expect(await text).toContain('Something went wrong on the server.');
+    await expect(notifications.item(message).locator('button:disabled')).toHaveCount(0);
+  });
+
+  test('save: waits, then shows why it failed and keeps what was typed', async ({ page, notifications }) => {
+    const message = unique('unsaved');
+    await notifications.open();
+    await notifications.startNew({ message, when: '2027-02-10T10:00' });
+    const held = await hold(page, '**/api/notifications', 'POST', BROKEN);
+    await notifications.submit();
+    await expect(notifications.saveButton()).toBeDisabled();
+    held.release();
+    await expect(page.locator('form')).toContainText('Something went wrong on the server.');
+    await expect(notifications.saveButton()).toBeEnabled();
+    await expect(page.locator('form textarea')).toHaveValue(message);
+  });
+
+  test('the list that does not load says so and can be retried', async ({ page, notifications }) => {
+    await page.route('**/api/notifications', (route) => route.fulfill(BROKEN));
+    await notifications.open();
+    await expect(page.getByText('Could not load the reminders')).toBeVisible();
+    await expect(page.getByText('No notifications yet')).toBeHidden();
+    await page.unroute('**/api/notifications');
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await expect(notifications.item('吃藥')).toBeVisible();
+    await expect(page.getByText('Could not load the reminders')).toBeHidden();
+  });
+});
+
+test.describe('with nothing scheduled', () => {
+  test.use({ emptyData: true });
+
+  test('says so, also when only finished reminders are left', async ({ page, notifications, api }) => {
+    await notifications.open();
+    await expect(page.getByText('No notifications yet')).toBeVisible();
+    const { id } = await api.addNotification({ message: unique('dropped'), when: '2027-02-11T10:00' });
+    await api.call('DELETE', `/api/notifications/${id}`);
+    await notifications.open();
+    await expect(page.getByText('Nothing scheduled')).toBeVisible();
+  });
+});

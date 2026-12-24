@@ -2,7 +2,11 @@ import axios from 'axios';
 
 const api = axios.create({ baseURL: '/api' });
 
-export const getNotifications = () => api.get('/notifications').then(r => r.data);
+/** What to tell the user about a request that failed. */
+export const reason = (e) => e.response?.data?.error
+  || (e.response ? `The server answered with error ${e.response.status}.` : 'Could not reach the server.');
+
+export const getNotifications = () => api.get('/notifications', { timeout: 15000 }).then(r => r.data);
 
 export const createNotification = (data) => api.post('/notifications', data).then(r => r.data);
 

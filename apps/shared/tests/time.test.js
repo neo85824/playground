@@ -62,3 +62,10 @@ test('quick times are in the future, ordered, and fit the hour', () => {
   assert.equal(byId.tomorrow, 'Tomorrow, 08:00');
   assert.equal(byId.monday, 'Monday 28 Dec, 08:00');
 });
+
+test('describeRepeat: odd lengths over a day are not rounded to a day, and unusable values repeat nothing', () => {
+  assert.equal(t.describeRepeat(1450), 'Every 1450 min');
+  assert.equal(t.describeRepeat(2000), 'Every 2000 min');
+  // The scheduler sends these once, so they are not a repeat.
+  for (const minutes of [0.5, -5, 'abc', 525601]) assert.equal(t.describeRepeat(minutes), 'Once', String(minutes));
+});

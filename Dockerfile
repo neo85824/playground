@@ -4,6 +4,9 @@ RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt
 
 WORKDIR /app
 
+# Code both frontends may import
+COPY apps/shared/ ./apps/shared/
+
 # Build notifications frontend
 COPY apps/notifications/frontend/package*.json ./apps/notifications/frontend/
 RUN cd apps/notifications/frontend && npm ci
@@ -24,6 +27,7 @@ RUN npm ci --omit=dev
 
 # Copy backend, portal, seed DBs, and startup script
 COPY server/ ./server/
+COPY apps/shared/ ./apps/shared/
 COPY apps/notifications/backend/ ./apps/notifications/backend/
 COPY apps/flashcard/backend/ ./apps/flashcard/backend/
 COPY apps/playground/public/ ./apps/playground/public/

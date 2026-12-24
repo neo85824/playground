@@ -1,9 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
+import { fromInputValue, toInputValue } from '@shared/js/time.js';
+import { reason } from '../api/client';
 
 const PRIORITY_OPTIONS = [
-  { value: 0, label: 'Normal', desc: 'Respects quiet hours' },
-  { value: 1, label: 'High', desc: 'Bypasses quiet hours' },
-  { value: 2, label: 'Emergency', desc: 'Repeats until acknowledged' },
+  { value: 0, label: 'Normal' },
+  { value: 1, label: 'High' },
+  { value: 2, label: 'Emergency' },
 ];
 
 const REPEAT_PRESETS = [
@@ -14,49 +16,59 @@ const REPEAT_PRESETS = [
   { label: 'Daily', value: 1440 },
 ];
 
-const TZ = 'Asia/Taipei';
-
-function toLocalDatetimeValue(isoOrDatetime) {
-  if (!isoOrDatetime) return '';
-  const d = new Date(isoOrDatetime);
-  if (isNaN(d)) return '';
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: TZ,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', hour12: false,
-  }).formatToParts(d);
-  const get = (type) => parts.find(p => p.type === type)?.value;
-  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
-}
+/** What the form shows when it opens. */
+const fieldsOf = (initial) => ({
+  title: initial?.title || '',
+  message: initial?.message || '',
+  // In Taipei time, whatever the device is set to. A new reminder starts a minute from now.
+  when: toInputValue(initial ? initial.scheduled_at : new Date(Date.now() + 60000)),
+  repeat: !!initial?.repeat_interval_min,
+  repeatMin: initial?.repeat_interval_min || 60,
+  priority: initial?.priority ?? 0,
+});
 
 export default function NotificationForm({ initial, onSubmit, onClose }) {
-  const [title, setTitle] = useState(initial?.title || '');
-  const [message, setMessage] = useState(initial?.message || '');
-  const [scheduledAt, setScheduledAt] = useState(
-    toLocalDatetimeValue(initial?.scheduled_at) || toLocalDatetimeValue(new Date(Date.now() + 60000))
-  );
-  const [repeat, setRepeat] = useState(!!initial?.repeat_interval_min);
-  const [repeatMin, setRepeatMin] = useState(initial?.repeat_interval_min || 60);
-  const [priority, setPriority] = useState(initial?.priority ?? 0);
+  const [start] = useState(() => fieldsOf(initial));
+  const [title, setTitle] = useState(start.title);
+  const [message, setMessage] = useState(start.message);
+  const [scheduledAt, setScheduledAt] = useState(start.when);
+  const [repeat, setRepeat] = useState(start.repeat);
+  const [repeatMin, setRepeatMin] = useState(start.repeatMin);
+  const [priority, setPriority] = useState(start.priority);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // An edit sends only what was changed here: a field nobody touched keeps its stored value to the letter, such as
+  // the seconds of a time that the date field does not show.
   async function handleSubmit(e) {
     e.preventDefault();
-    if (!message.trim()) return setError('Message is required');
+    const data = {};
+    if (!initial || title !== start.title) data.title = title.trim() || null;
+    if (!initial || message !== start.message) {
+      if (!message.trim()) return setError('Message is required');
+      data.message = message.trim();
+    }
+    if (!initial || scheduledAt !== start.when) {
+      const date = fromInputValue(scheduledAt);
+      if (!date) return setError('Choose a date and time');
+      data.scheduled_at = date.toISOString();
+    }
+    if (!initial || repeat !== start.repeat || (repeat && repeatMin !== start.repeatMin)) {
+      if (repeat && !(Number.isInteger(repeatMin) && repeatMin >= 1)) {
+        return setError('Repeat must be a whole number of minutes, at least 1');
+      }
+      data.repeat_interval_min = repeat ? repeatMin : null;
+    }
+    if (!initial || priority !== start.priority) data.priority = priority;
+    if (!Object.keys(data).length) return onClose();
+
     setError('');
     setLoading(true);
     try {
-      await onSubmit({
-        title: title.trim() || null,
-        message: message.trim(),
-        scheduled_at: new Date(scheduledAt).toISOString(),
-        repeat_interval_min: repeat ? repeatMin : null,
-        priority,
-      });
+      await onSubmit(data);
       onClose();
     } catch (err) {
-      setError(err.response?.data?.error || err.message);
+      setError(reason(err));
     } finally {
       setLoading(false);
     }
@@ -72,7 +84,7 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>
         </div>
 
-        <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4">
+        <form onSubmit={handleSubmit} noValidate className="px-6 py-5 space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Title <span className="text-gray-400 font-normal">(optional)</span></label>
             <input
@@ -96,7 +108,7 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Date & Time</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Date & Time <span className="text-gray-400 font-normal">(Taipei time)</span></label>
             <input
               type="datetime-local"
               value={scheduledAt}
@@ -152,7 +164,6 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
                   key={opt.value}
                   type="button"
                   onClick={() => setPriority(opt.value)}
-                  title={opt.desc}
                   className={`flex-1 py-2 rounded-lg text-xs font-medium border transition-colors ${
                     priority === opt.value
                       ? opt.value === 2 ? 'bg-red-500 text-white border-red-500'
@@ -165,7 +176,6 @@ export default function NotificationForm({ initial, onSubmit, onClose }) {
                 </button>
               ))}
             </div>
-            <p className="text-xs text-gray-400 mt-1">{PRIORITY_OPTIONS.find(o => o.value === priority)?.desc}</p>
           </div>
 
           {error && <p className="text-sm text-red-500">{error}</p>}

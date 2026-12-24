@@ -5,7 +5,9 @@ import {
   updateNotification,
   cancelNotification,
   fireNotification,
+  reason,
 } from '../api/client';
+import { TIME_ZONE, describeRepeat, deviceIsElsewhere, parseStamp } from '@shared/js/time.js';
 import NotificationForm from '../components/NotificationForm';
 
 const STATUS_BADGE = {
@@ -21,38 +23,34 @@ const PRIORITY_COLOR = {
   2: 'text-red-500 font-semibold',
 };
 
-function formatDate(iso) {
-  if (!iso) return '-';
-  // Normalize SQLite space-format to ISO with Z so browsers parse it as UTC
-  const normalized = /^\d{4}-\d{2}-\d{2} /.test(iso) ? iso.replace(' ', 'T') + 'Z' : iso;
-  const d = new Date(normalized);
-  if (isNaN(d)) return '-';
+function formatDate(value) {
+  const d = parseStamp(value);
+  if (!d) return '-';
   return d.toLocaleString('en-US', {
-    timeZone: 'Asia/Taipei',
+    timeZone: TIME_ZONE,
     month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
   });
 }
 
-function formatRepeat(min) {
-  if (!min) return 'Once';
-  if (min < 60) return `Every ${min}m`;
-  if (min === 1440) return 'Daily';
-  return `Every ${min / 60}h`;
-}
+const MAX_TRIES = 10; // after these the scheduler leaves a reminder without a next try alone
 
 export default function Home() {
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [firing, setFiring] = useState(null);
+  const [busy, setBusy] = useState({}); // id -> 'send' or 'cancel' while that is running
 
   const load = useCallback(async () => {
     try {
       const data = await getNotifications();
       setNotifications(data);
+      setLoaded(true);
+      setLoadError('');
     } catch (e) {
-      console.error(e);
+      setLoadError(reason(e));
     } finally {
       setLoading(false);
     }
@@ -71,23 +69,29 @@ export default function Home() {
     load();
   }
 
-  async function handleCancel(id) {
-    if (!confirm('Cancel this notification?')) return;
-    await cancelNotification(id);
+  function retry() {
+    setLoading(true);
     load();
   }
 
-  async function handleFire(id) {
-    setFiring(id);
+  async function run(id, what, action, failed) {
+    setBusy(all => ({ ...all, [id]: what }));
     try {
-      await fireNotification(id);
+      await action(id);
     } catch (e) {
-      alert('Failed to send: ' + (e.response?.data?.error || e.message));
+      alert(`${failed}: ${reason(e)}`);
     } finally {
-      setFiring(null);
-      load();
+      await load();
+      setBusy(({ [id]: _, ...others }) => others);
     }
   }
+
+  function handleCancel(id) {
+    if (!confirm('Cancel this notification?')) return;
+    run(id, 'cancel', cancelNotification, 'Failed to cancel');
+  }
+
+  const handleFire = (id) => run(id, 'send', fireNotification, 'Failed to send');
 
   const pending = notifications.filter(n => n.status === 'pending');
 
@@ -97,7 +101,9 @@ export default function Home() {
         <div className="flex items-center justify-between mb-8">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Notifications</h1>
-            <p className="text-sm text-gray-500 mt-0.5">Scheduled pushes to Discord</p>
+            <p className="text-sm text-gray-500 mt-0.5">
+              Scheduled pushes to Discord{deviceIsElsewhere() && ' · times are Taipei time'}
+            </p>
           </div>
           <button
             onClick={() => setShowForm(true)}
@@ -107,11 +113,18 @@ export default function Home() {
           </button>
         </div>
 
+        {!loading && loadError && (
+          <div role="alert" className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-red-50 px-5 py-4 text-sm text-red-600">
+            <span>Could not load the reminders. {loadError}</span>
+            <button onClick={retry} className="shrink-0 px-3 py-1 rounded-lg bg-white font-medium border border-red-200">Retry</button>
+          </div>
+        )}
+
         {loading ? (
           <div className="text-center py-16 text-gray-400">Loading...</div>
-        ) : notifications.length === 0 ? (
+        ) : !loaded ? null : pending.length === 0 ? (
           <div className="text-center py-16 text-gray-400">
-            <p className="text-lg">No notifications yet</p>
+            <p className="text-lg">{notifications.length ? 'Nothing scheduled' : 'No notifications yet'}</p>
             <p className="text-sm mt-1">Create one to get started</p>
           </div>
         ) : (
@@ -120,7 +133,7 @@ export default function Home() {
               <NotificationRow
                 key={n.id}
                 n={n}
-                firing={firing === n.id}
+                busy={busy[n.id]}
                 onEdit={() => setEditing(n)}
                 onCancel={() => handleCancel(n.id)}
                 onFire={() => handleFire(n.id)}
@@ -140,51 +153,73 @@ export default function Home() {
   );
 }
 
-function NotificationRow({ n, firing, onEdit, onCancel, onFire }) {
+/** Why the last delivery failed, how often it was tried, and when it is tried again. */
+function Failure({ n }) {
+  // Tries counted for an earlier time (an older version changed it) say nothing about this one.
+  const tries = n.retry_for === n.next_fire_at ? n.attempts : 0;
+  const next = (tries && n.retry_at) || n.next_fire_at;
   return (
-    <div className="flex items-start gap-4 px-5 py-4">
-      <div className="flex-1 min-w-0">
-        {n.title && <p className="text-xs font-medium text-gray-400 mb-0.5">{n.title}</p>}
-        <p className="text-sm font-medium text-gray-900 truncate">{n.message}</p>
-        <div className="flex flex-wrap items-center gap-3 mt-1.5">
-          <span className="text-xs text-gray-500">{formatDate(n.next_fire_at)}</span>
-          <span className="text-xs text-gray-400">{formatRepeat(n.repeat_interval_min)}</span>
-          <span className={`text-xs ${PRIORITY_COLOR[n.priority]}`}>{PRIORITY_LABEL[n.priority]}</span>
-          {n.last_sent_at && (
-            <span className="text-xs text-gray-400">Last sent {formatDate(n.last_sent_at)}</span>
+    <div data-testid="failure" className="mt-2 text-xs text-red-600 break-words">
+      <div>Last send failed: {n.last_error}.</div>
+      <div>
+        {tries > 0 && `Tries: ${tries}. `}
+        {tries >= MAX_TRIES && !n.retry_at
+          ? 'Not trying again: change the text or press Send now.'
+          : `Next try: ${parseStamp(next) <= new Date() ? 'within a minute' : formatDate(next)}.`}
+      </div>
+    </div>
+  );
+}
+
+function NotificationRow({ n, busy, onEdit, onCancel, onFire }) {
+  return (
+    <div className="px-5 py-4">
+      <div className="flex items-start gap-4">
+        <div className="flex-1 min-w-0">
+          {n.title && <p className="text-xs font-medium text-gray-400 mb-0.5">{n.title}</p>}
+          <p className="text-sm font-medium text-gray-900 truncate">{n.message}</p>
+          <div className="flex flex-wrap items-center gap-3 mt-1.5">
+            <span className="text-xs text-gray-500">{formatDate(n.next_fire_at)}</span>
+            <span className="text-xs text-gray-400">{describeRepeat(n.repeat_interval_min, n.next_fire_at)}</span>
+            <span className={`text-xs ${PRIORITY_COLOR[n.priority]}`}>{PRIORITY_LABEL[n.priority]}</span>
+            {n.last_sent_at && (
+              <span className="text-xs text-gray-400">Last sent {formatDate(n.last_sent_at)}</span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATUS_BADGE[n.status]}`}>
+            {n.status}
+          </span>
+          <button
+            onClick={onFire}
+            disabled={!!busy}
+            title="Send now"
+            className="text-xs px-2.5 py-1 rounded-lg bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-50 transition-colors"
+          >
+            {busy === 'send' ? '...' : 'Send now'}
+          </button>
+          {onEdit && (
+            <button
+              onClick={onEdit}
+              className="text-xs px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
+            >
+              Edit
+            </button>
+          )}
+          {onCancel && (
+            <button
+              onClick={onCancel}
+              disabled={!!busy}
+              className="text-xs px-2.5 py-1 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 disabled:opacity-50 transition-colors"
+            >
+              {busy === 'cancel' ? '...' : 'Cancel'}
+            </button>
           )}
         </div>
       </div>
-
-      <div className="flex items-center gap-2 shrink-0">
-        <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATUS_BADGE[n.status]}`}>
-          {n.status}
-        </span>
-        <button
-          onClick={onFire}
-          disabled={firing}
-          title="Send now"
-          className="text-xs px-2.5 py-1 rounded-lg bg-gray-100 text-gray-600 hover:bg-gray-200 disabled:opacity-50 transition-colors"
-        >
-          {firing ? '...' : 'Send now'}
-        </button>
-        {onEdit && (
-          <button
-            onClick={onEdit}
-            className="text-xs px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 hover:bg-blue-100 transition-colors"
-          >
-            Edit
-          </button>
-        )}
-        {onCancel && (
-          <button
-            onClick={onCancel}
-            className="text-xs px-2.5 py-1 rounded-lg bg-red-50 text-red-500 hover:bg-red-100 transition-colors"
-          >
-            Cancel
-          </button>
-        )}
-      </div>
+      {n.last_error && <Failure n={n} />}
     </div>
   );
 }

@@ -2,6 +2,7 @@
  * Sets up and checks data through the real HTTP API, plus the log of the fake Discord and the browser's
  * localStorage. No selectors here: none of this depends on how the screens look.
  */
+const Database = require('better-sqlite3');
 const fs = require('fs');
 const path = require('path');
 const { expect } = require('@playwright/test');
@@ -52,6 +53,26 @@ class Api {
     return this.call('POST', '/api/notifications', {
       message, title, scheduled_at: taipei(when), repeat_interval_min: repeatMinutes, priority,
     });
+  }
+
+  /**
+   * Writes a row straight into the server's database, for what the API cannot make: rows in old formats and rows
+   * that have failed. A time the API would rewrite stays exactly as given.
+   */
+  storeNotification(fields) {
+    const row = {
+      title: null, message: 'm', repeat_interval_min: null, priority: 0, attempts: 0, last_error: null,
+      retry_at: null, ...fields,
+    };
+    row.scheduled_at ??= row.next_fire_at;
+    row.retry_for = row.attempts ? row.next_fire_at : null;
+    const db = new Database(path.join(this.dataDir, 'notifications.db'));
+    try {
+      const columns = Object.keys(row);
+      db.prepare(`INSERT INTO notifications (${columns}) VALUES (${columns.map((c) => `@${c}`)})`).run(row);
+    } finally {
+      db.close();
+    }
   }
 
   /** What the fake Discord received, oldest first: [{ path, body: { content } }]. */
