@@ -69,7 +69,7 @@ router.put('/:id', (req, res) => {
     req.params.id
   ));
   if (outcome === 'changed') return res.status(409).json(CHANGED);
-  res.json(db.prepare('SELECT * FROM cards WHERE id = ?').get(req.params.id));
+  res.json(withIntervals(db.prepare('SELECT * FROM cards WHERE id = ?').get(req.params.id)));
 });
 
 /**

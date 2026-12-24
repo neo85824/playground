@@ -61,6 +61,18 @@ describe('decks', () => {
     expect(third.interval_days).toBe(second.next_intervals[5]);
   });
 
+  test('a grade that is taken back answers with the intervals of the card as it is again', async () => {
+    const deck = await deckWith('a', { n: null });
+    const before = deck.cards[0];
+    const graded = (await review(before, 4)).body;
+    const { body } = await api.put(`/api/cards/${before.id}`).send({
+      ease_factor: before.ease_factor, interval_days: before.interval_days, repetitions: before.repetitions, due_date: before.due_date,
+      undo_review: true, graded: 4,
+    });
+    expect(graded.next_intervals).not.toEqual(body.next_intervals);
+    expect(body.next_intervals).toEqual({ 1: 1, 3: 1, 4: 1, 5: 3 });
+  });
+
   test('due cards: reviews first, oldest first, then new ones in deck order; limit takes the first of them', async () => {
     const deck = await deckWith('a', { n2: null, today: '2027-03-11', old: '2027-03-01', n1: null, later: '2027-03-12' });
     db.prepare("UPDATE cards SET position = 9 WHERE word = 'n2'").run();
