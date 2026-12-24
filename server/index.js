@@ -3,6 +3,7 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const errorHandler = require('./error-handler');
+const jsonBodies = require('./body');
 
 require('../apps/notifications/backend/db');
 require('../apps/flashcard/backend/db');
@@ -19,7 +20,7 @@ const app = express();
 const PORT = process.env.PORT || 3002;
 
 app.use(cors());
-app.use(express.json());
+app.use(jsonBodies);
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 app.use('/api/notifications', notificationRoutes);

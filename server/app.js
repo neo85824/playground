@@ -9,6 +9,7 @@ const path = require('path');
 
 const { createAuth } = require('./auth');
 const errorHandler = require('./error-handler');
+const jsonBodies = require('./body');
 
 const root = path.join(__dirname, '..');
 const portalDir = path.join(root, 'apps/playground/public');
@@ -58,9 +59,7 @@ function createApp({ env = process.env } = {}) {
   if (!auth.enabled) app.use(cors());
   app.use(auth.router);
 
-  // Imports and "undo delete" send whole decks; everything else keeps the small default.
-  app.use(['/api/decks', '/api/cards'], express.json({ limit: '6mb' }));
-  app.use(express.json());
+  app.use(jsonBodies);
 
   app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
   app.use('/api/notifications', require('../apps/notifications/backend/routes/notifications'));

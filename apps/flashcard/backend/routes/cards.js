@@ -3,8 +3,22 @@ const db = require('../db');
 const { today, addDays } = require('../day');
 const { isText, absent, scheduleError } = require('../checks');
 const { gradeCard, withIntervals } = require('../sm2');
+const { deleteCards, restoreCards } = require('../restore');
 
 const router = express.Router();
+
+router.post('/bulk-delete', (req, res) => {
+  const { ids } = req.body;
+  if (!Array.isArray(ids) || !ids.every(Number.isSafeInteger)) return res.status(400).json({ error: 'ids must be a list of card ids' });
+  const cards = deleteCards.immediate(ids);
+  res.json({ deleted: cards.length, cards });
+});
+
+router.post('/restore', (req, res) => {
+  const { restored, error } = restoreCards.immediate(req.body.cards);
+  if (error) return res.status(400).json({ error });
+  res.json({ restored });
+});
 
 router.put('/:id', (req, res) => {
   const { word, translation, position, ease_factor, interval_days, repetitions, due_date } = req.body;

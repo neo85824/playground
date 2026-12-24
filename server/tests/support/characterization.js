@@ -9,13 +9,14 @@
  */
 const express = require('express');
 const errorHandler = require('../../error-handler');
+const jsonBodies = require('../../body');
 
 const defect = process.env.KNOWN_DEFECTS ? test : test.skip;
 
 /** Mounts routers the way server/index.js does. */
 function appWith(routes) {
   const app = express();
-  app.use(express.json());
+  app.use(jsonBodies);
   for (const [url, router] of Object.entries(routes)) app.use(url, router);
   app.use(errorHandler);
   return app;

@@ -7,6 +7,8 @@ const db = require('../db');
 const { today } = require('../day');
 const { isText, absent, exists, isOptionalRef, queryCount } = require('../checks');
 const { withIntervals } = require('../sm2');
+const { addCards } = require('../importCards');
+const { deleteDeck, restoreDeck } = require('../restore');
 
 const router = express.Router();
 
@@ -44,10 +46,22 @@ router.get('/', (req, res) => {
   res.json(decksWithCounts('WHERE d.folder_id = @folder', { folder: folder_id }));
 });
 
+/** One deck with its counts and cards, or undefined. */
+function fullDeck(id) {
+  const [deck] = decksWithCounts('WHERE d.id = @id', { id });
+  return deck && { ...deck, cards: cardsOf(deck.id).map(withIntervals) };
+}
+
 router.get('/:id', (req, res) => {
-  const [deck] = decksWithCounts('WHERE d.id = @id', { id: req.params.id });
+  const deck = fullDeck(req.params.id);
   if (!deck) return res.status(404).json({ error: 'deck not found' });
-  res.json({ ...deck, cards: cardsOf(req.params.id).map(withIntervals) });
+  res.json(deck);
+});
+
+router.post('/restore', (req, res) => {
+  const { created, error } = restoreDeck.immediate(req.body.deck);
+  if (error) return res.status(400).json({ error });
+  res.status(created ? 201 : 200).json(fullDeck(req.body.deck.id));
 });
 
 /** A sentence about a deck's description or folder that cannot be stored, or null. */
@@ -85,9 +99,9 @@ router.put('/:id', (req, res) => {
 });
 
 router.delete('/:id', (req, res) => {
-  const result = db.prepare('DELETE FROM decks WHERE id = ?').run(req.params.id);
-  if (result.changes === 0) return res.status(404).json({ error: 'deck not found' });
-  res.json({ deleted: req.params.id });
+  const deck = deleteDeck.immediate(req.params.id);
+  if (!deck) return res.status(404).json({ error: 'deck not found' });
+  res.json({ deleted: req.params.id, deck });
 });
 
 router.get('/:id/cards', (req, res) => {
@@ -109,6 +123,19 @@ router.post('/:id/cards', (req, res) => {
     'INSERT INTO cards (deck_id, word, translation, position) VALUES (?, ?, ?, ?)'
   ).run(req.params.id, word, translation, pos);
   res.status(201).json(db.prepare('SELECT * FROM cards WHERE id = ?').get(result.lastInsertRowid));
+});
+
+const BULK_MAX = 5000;
+
+router.post('/:id/cards/bulk', (req, res) => {
+  const { cards, skip_duplicates: skipDuplicates } = req.body;
+  if (!Array.isArray(cards) || cards.length > BULK_MAX) {
+    return res.status(400).json({ error: `cards must be a list of at most ${BULK_MAX}` });
+  }
+  const bad = cards.findIndex((card) => !isText(card?.word) || !isText(card?.translation));
+  if (bad !== -1) return res.status(400).json({ error: `Card ${bad + 1} needs a word and a translation.` });
+  if (!exists('decks', req.params.id)) return res.status(404).json({ error: 'deck not found' });
+  res.status(201).json(addCards(Number(req.params.id), cards, { skipDuplicates: skipDuplicates === true }));
 });
 
 router.post('/:id/import', upload.single('file'), (req, res) => {
@@ -152,13 +179,7 @@ router.post('/:id/import', upload.single('file'), (req, res) => {
         if (!findDeck()) return noDeck();
         if (rows.length === 0) return res.json({ imported: 0, skipped });
 
-        const insert = db.prepare('INSERT INTO cards (deck_id, word, translation, position) VALUES (?, ?, ?, ?)');
-        const insertMany = db.transaction((items, startPos) => {
-          items.forEach((item, i) => insert.run(deckId, item.word, item.translation, startPos + i));
-        });
-        const startPos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE deck_id = ?')
-          .get(deckId).next;
-        insertMany(rows, startPos);
+        addCards(deckId, rows);
         res.json({ imported: rows.length, skipped });
       } catch (err) {
         fail(err);
