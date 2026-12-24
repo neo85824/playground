@@ -1,4 +1,7 @@
 /** What the pages load from /shared: the stylesheets, the scripts and the self-hosted fonts. */
+process.env.DB_PATH = ':memory:';
+process.env.FLASHCARD_DB_PATH = ':memory:';
+
 const request = require('supertest');
 const { createApp } = require('../app');
 
