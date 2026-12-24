@@ -9,6 +9,8 @@ const discord = require('./discord');
 const MINUTE = 60000;
 const RETRY_MINUTES = [1, 2, 5, 10, 20, 30, 60, 60, 60]; // after the 1st to 9th failure
 const MAX_ATTEMPTS = 10;
+const LATER_MINUTES = 60; // a one-off that has used up those tries
+const REJECTED = discord.describe({ response: { status: 400 } }); // the text itself: trying again cannot help
 const REPEAT_MAX = 525600;
 
 // retrying: the retry columns belong to this occurrence, and not to a time that has since been changed.
@@ -16,9 +18,12 @@ const ROW = `SELECT *, CAST(strftime('%s', next_fire_at) AS INTEGER) AS due_epoc
     retry_for IS next_fire_at AS retrying,
     status = 'pending' AND datetime(next_fire_at) <= datetime(@now) AS due
   FROM notifications WHERE id = @id`;
+// With no retry_at there is no next try once the tries are used up, unless the version before this one wrote the
+// row: it stopped there whatever the reason was.
 const DUE = `status = 'pending' AND datetime(next_fire_at) <= datetime(@now)
   AND (retry_for IS NOT next_fire_at
-       OR (COALESCE(attempts, 0) < ${MAX_ATTEMPTS} AND (retry_at IS NULL OR datetime(retry_at) <= datetime(@now))))`;
+       OR datetime(retry_at) <= datetime(@now)
+       OR (retry_at IS NULL AND (COALESCE(attempts, 0) < ${MAX_ATTEMPTS} OR last_error IS NOT '${REJECTED}')))`;
 const CLEAR = 'attempts = 0, last_error = NULL, retry_at = NULL, retry_for = NULL';
 
 let task;
@@ -67,20 +72,21 @@ const failed = db.transaction((row, err) => {
   const attempts = (current.retrying ? current.attempts || 0 : 0) + 1;
   const reason = discord.describe(err);
   const step = repeatStep(current);
-  if (attempts < MAX_ATTEMPTS) {
-    // Counted from the start of the minute, so that "1 minute" is the next tick and not the one after.
-    let retry = Math.floor(Date.now() / MINUTE) * MINUTE + RETRY_MINUTES[attempts - 1] * MINUTE;
-    if (err.response?.status === 429) retry = Math.max(retry, Date.now() + discord.retryAfter(err));
-    db.prepare('UPDATE notifications SET attempts = ?, last_error = ?, retry_at = ?, retry_for = next_fire_at WHERE id = ?')
-      .run(attempts, reason, stamp(retry), row.id);
-  } else if (step) {
+  if (attempts >= MAX_ATTEMPTS && step) {
     // This occurrence is given up; the next one gets its own tries.
     db.prepare(`UPDATE notifications SET next_fire_at = ?, ${CLEAR} WHERE id = ?`).run(following(current, step), row.id);
     db.prepare('UPDATE notifications SET last_error = ? WHERE id = ?').run(reason, row.id);
-  } else {
-    db.prepare('UPDATE notifications SET attempts = ?, last_error = ?, retry_at = NULL, retry_for = next_fire_at WHERE id = ?')
-      .run(attempts, reason, row.id);
+    return;
   }
+  // A one-off keeps trying until it arrives, so that an outage only delays it.
+  let retry = null;
+  if (attempts < MAX_ATTEMPTS || reason !== REJECTED) {
+    // Counted from the start of the minute, so that "1 minute" is the next tick and not the one after.
+    retry = Math.floor(Date.now() / MINUTE) * MINUTE + (RETRY_MINUTES[attempts - 1] ?? LATER_MINUTES) * MINUTE;
+    if (err.response?.status === 429) retry = Math.max(retry, Date.now() + discord.retryAfter(err));
+  }
+  db.prepare('UPDATE notifications SET attempts = ?, last_error = ?, retry_at = ?, retry_for = next_fire_at WHERE id = ?')
+    .run(attempts, reason, retry === null ? null : stamp(retry), row.id);
 });
 
 async function deliver(row) {

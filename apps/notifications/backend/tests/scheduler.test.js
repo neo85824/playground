@@ -163,7 +163,7 @@ describe('rhythm', () => {
 });
 
 describe('failures', () => {
-  test('waits 1, 2, 5, 10, 20, 30, 60, 60, 60 minutes, then gives a one-off up and says why', async () => {
+  test('waits 1, 2, 5, 10, 20, 30, 60, 60, 60 minutes, then tries a one-off once an hour and says why', async () => {
     const id = add();
     discord.answer(500);
     for (const [i, delay] of [1, 2, 5, 10, 20, 30, 60, 60, 60].entries()) {
@@ -176,11 +176,81 @@ describe('failures', () => {
       expect(await tick()).toEqual([]);
       pass(delay);
     }
-    expect(await tick()).toEqual(['m']);
-    expect(read(id)).toMatchObject({ status: 'pending', attempts: 10, retry_at: null, last_sent_at: null });
-    pass(10000);
+    for (const attempts of [10, 11, 12]) {
+      expect(await tick()).toEqual(['m']);
+      const row = read(id);
+      expect(row).toMatchObject({ status: 'pending', attempts, last_error: 'Discord had a problem (error 500)', last_sent_at: null });
+      expect(minutesUntil(row.retry_at)).toBeGreaterThan(59);
+      expect(minutesUntil(row.retry_at)).toBeLessThanOrEqual(60);
+      expect(await tick()).toEqual([]);
+      pass(60);
+    }
+  });
+
+  test('after an outage of 12 hours the one-off arrives once, within the hour', async () => {
+    const id = add();
+    discord.answer(500);
+    for (let minute = 0; minute < 12 * 60; minute++) { await scheduler.tick(); pass(1); }
+    expect(read(id)).toMatchObject({ status: 'pending', last_error: 'Discord had a problem (error 500)' });
     discord.reset();
+    let waited = 0;
+    for (; waited <= 61 && read(id).status === 'pending'; waited++) { await scheduler.tick(); pass(1); }
+    expect(waited).toBeLessThanOrEqual(60);
+    for (let minute = 0; minute < 180; minute++) { await scheduler.tick(); pass(1); }
+    expect(texts()).toEqual(['m']);
+    expect(read(id)).toMatchObject({ status: 'sent', attempts: 0, last_error: null, retry_at: null });
+  });
+
+  test('a text Discord itself rejects is left alone after the tenth try', async () => {
+    const id = add();
+    discord.answer(400);
+    for (let i = 0; i < 10; i++) { expect(await tick()).toEqual(['m']); pass(60); }
+    expect(read(id)).toMatchObject({ status: 'pending', attempts: 10, retry_at: null, last_error: 'Discord rejected the message' });
+    discord.reset();
+    pass(10000);
     expect(await tick()).toEqual([]);
+  });
+
+  test('a rejection during the hourly tries ends them', async () => {
+    const id = add();
+    discord.answer(500);
+    for (let i = 0; i < 10; i++) { await tick(); pass(60); }
+    discord.answer(400);
+    expect(await tick()).toEqual(['m']);
+    expect(read(id)).toMatchObject({ status: 'pending', attempts: 11, retry_at: null, last_error: 'Discord rejected the message' });
+    discord.reset();
+    pass(10000);
+    expect(await tick()).toEqual([]);
+  });
+
+  test('a long "slow down" also holds back an hourly try', async () => {
+    const id = add();
+    discord.answer(500);
+    for (let i = 0; i < 10; i++) { await tick(); pass(60); }
+    discord.answer(429, { retry_after: 7200 });
+    await tick();
+    expect(minutesUntil(read(id).retry_at)).toBeGreaterThan(119);
+  });
+
+  test('a one-off in its hourly tries does not hold up the rows behind it', async () => {
+    const stuck = add({ message: 'stuck', next: at(-2000) });
+    discord.answer(500);
+    for (let i = 0; i < 10; i++) { await tick(); pass(60); }
+    add({ message: 'fresh' });
+    discord.answer((call) => (call.body.content === 'stuck' ? 500 : 200));
+    expect(await tick()).toEqual(['fresh', 'stuck']);
+    expect(read(stuck).attempts).toBe(11);
+  });
+
+  // The version before this one stopped at ten tries and wrote no next one.
+  test.each([
+    ['for an outage', 'Discord had a problem (error 500)', ['old']],
+    ['for its text', 'Discord rejected the message', []],
+  ])('a one-off that the version before gave up %s', async (_, reason, sent) => {
+    const id = add({ message: 'old', next: at(-3000) });
+    db.prepare('UPDATE notifications SET attempts = 10, last_error = ?, retry_at = NULL, retry_for = next_fire_at WHERE id = ?').run(reason, id);
+    expect(await tick()).toEqual(sent);
+    expect(read(id).status).toBe(sent.length ? 'sent' : 'pending');
   });
 
   test('a repeating one that used up its tries moves to its next time and keeps the reason', async () => {
