@@ -8,6 +8,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 const Database = require('better-sqlite3');
+const request = require('supertest');
 const { seed } = require('../../e2e/support/seed.cjs');
 
 jest.setTimeout(30000);
@@ -50,7 +51,7 @@ async function start() {
     '-r', path.join(ROOT, 'e2e/support/no-network.cjs'), '-r', path.join(__dirname, 'support/fast-cron.js'), path.join(ROOT, 'server/index.js'),
   ], { cwd: dir, env: { ...env, PORT: String(port) } });
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => { output += data; });
-  await until(() => fetch(`${base}/api/health`).then((res) => res.ok, () => false), 'the server to start');
+  await until(() => request(base).get('/api/health').then((res) => res.status === 200, () => false), 'the server to start');
 }
 
 async function stop(signal = 'SIGTERM') {
@@ -77,10 +78,8 @@ function requests(text) {
 const arrived = (text) => requests(text).filter(({ mode }) => mode === 'ok' || mode.startsWith('slow'));
 
 async function remind(message, fields = {}) {
-  const res = await fetch(`${base}/api/notifications`, {
-    method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ message, scheduled_at: new Date(Date.now() - 1000).toISOString(), ...fields }),
-  });
+  const res = await request(base).post('/api/notifications')
+    .send({ message, scheduled_at: new Date(Date.now() - 1000).toISOString(), ...fields });
   expect(res.status).toBe(201);
 }
 
