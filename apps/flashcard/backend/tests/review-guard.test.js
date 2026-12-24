@@ -119,3 +119,45 @@ describe('taking a grade back', () => {
     expect(log()).toHaveLength(1);
   });
 });
+
+describe('a grade given before Hard and Easy had their own intervals', () => {
+  // Then every passing grade gave what Good gives. This is a card at 15 days that was graded so.
+  const START = { ease_factor: 2.5, interval_days: 15, repetitions: 3, due_date: '2027-03-01' };
+  const EASE_AFTER = { 3: 2.36, 5: 2.6 };
+
+  async function gradedThen(quality, { recorded = true } = {}) {
+    const card = await newCardIn();
+    const after = { ease_factor: EASE_AFTER[quality], interval_days: 38, repetitions: 4, due_date: '2027-04-18' };
+    await api.put(`/api/cards/${card.id}`).send(after);
+    if (recorded) {
+      db.prepare('INSERT INTO review_log (card_id, deck_id, quality, reviewed_at, "before") VALUES (?, ?, ?, ?, ?)')
+        .run(card.id, card.deck_id, quality, '2027-03-11T01:00:00.000Z', JSON.stringify(START));
+    }
+    return { card, after };
+  }
+
+  test.each([[3, true], [5, true], [3, false], [5, false]])('can be taken back (grade %i, recorded: %s)', async (quality, recorded) => {
+    const { card } = await gradedThen(quality, { recorded });
+    const res = await undo(card, START, quality);
+    expect(res.status).toBe(200);
+    expect(schedule(await current(card))).toEqual(START);
+    expect(log()).toEqual([]);
+  });
+
+  test.each([3, 5])('sent again after a lost reply, grade %i is not given twice', async (quality) => {
+    const { card, after } = await gradedThen(quality);
+    const res = await review(card, quality, START);
+    expect(res.status).toBe(200);
+    expect(schedule(await current(card))).toEqual(after);
+    expect(log()).toHaveLength(1);
+  });
+
+  test('is still refused once the card has been graded again', async () => {
+    const { card } = await gradedThen(5);
+    const later = (await review(card, 4)).body;
+    const res = await undo(card, START, 5);
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('changed');
+    expect(schedule(await current(card))).toEqual(schedule(later));
+  });
+});

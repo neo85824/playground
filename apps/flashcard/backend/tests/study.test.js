@@ -47,13 +47,13 @@ describe('decks', () => {
 
   test('every card says in how many days each grade would bring it back', async () => {
     const deck = await deckWith('a', { n: null });
-    const fresh = { 1: 1, 3: 1, 4: 1, 5: 1 };
+    const fresh = { 1: 1, 3: 1, 4: 1, 5: 3 };
     for (const url of [`/api/decks/${deck.id}`, `/api/decks/${deck.id}/due`, '/api/study/queue']) {
       const body = (await api.get(url)).body;
       expect((body.cards ?? body)[0].next_intervals).toEqual(fresh);
     }
     const graded = (await review(deck.cards[0], 4)).body;
-    expect(graded.next_intervals).toEqual({ 1: 1, 3: 6, 4: 6, 5: 6 });
+    expect(graded.next_intervals).toEqual({ 1: 1, 3: 3, 4: 6, 5: 8 });
     // What was announced is what the grade then does.
     const second = (await review(deck.cards[0], 4)).body;
     expect(second.interval_days).toBe(graded.next_intervals[4]);

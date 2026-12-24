@@ -24,11 +24,17 @@ const SCHEDULE_FIELDS = ['ease_factor', 'interval_days', 'repetitions', 'due_dat
 const sameSchedule = (a, b) => SCHEDULE_FIELDS.every((field) => (a[field] ?? null) === (b[field] ?? null));
 const isGrade = (value) => Number.isInteger(value) && value >= 0 && value <= 5;
 
-/** Whether the card is where grading `from` leaves it. The due date aside: it depends on the day. */
+/**
+ * Whether the card is where grading `from` leaves it. The due date aside: it depends on the day.
+ * A grade given before Hard and Easy had their own intervals left the card at Good's interval, and can
+ * still be taken back.
+ */
 function isResultOf(card, from, quality) {
   const result = gradeCard(from, quality);
+  const intervals = [result.intervalDays];
+  if (quality >= 3) intervals.push(gradeCard(from, 4).intervalDays);
   return card.repetitions === result.repetitions && card.ease_factor === result.easeFactor
-    && card.interval_days === result.intervalDays;
+    && intervals.includes(card.interval_days);
 }
 
 /** The latest record of this card, if any, and whether it is of this grade given to this schedule. */

@@ -7,7 +7,7 @@ const FIRST_REVIEW = {
   Again: { ease_factor: 1.96, interval_days: 1, repetitions: 0 },
   Hard: { ease_factor: 2.36, interval_days: 1, repetitions: 1 },
   Good: { ease_factor: 2.5, interval_days: 1, repetitions: 1 },
-  Easy: { ease_factor: 2.6, interval_days: 1, repetitions: 1 },
+  Easy: { ease_factor: 2.6, interval_days: 3, repetitions: 1 },
 };
 const GRADES = Object.keys(FIRST_REVIEW);
 const known = (daysOverdue) => ({ ease_factor: 2.6, interval_days: 15, repetitions: 3, due_date: dateFromNow(-daysOverdue) });
@@ -30,7 +30,7 @@ test('the four grades schedule a card as before', async ({ api, review }) => {
     graded.add(word);
     const { due_date: due, ...saved } = await api.schedule(deck.id, word);
     expect(saved, grade).toEqual(FIRST_REVIEW[grade]);
-    expectDueIn(1, due);
+    expectDueIn(FIRST_REVIEW[grade].interval_days, due);
   }
   expect(graded.size).toBe(4);
 });

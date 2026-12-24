@@ -156,7 +156,7 @@ describe('spaced repetition', () => {
     [2, { repetitions: 0, interval_days: 1, ease_factor: 2.18 }],
     [3, { repetitions: 1, interval_days: 1, ease_factor: 2.36 }],
     [4, { repetitions: 1, interval_days: 1, ease_factor: 2.5 }],
-    [5, { repetitions: 1, interval_days: 1, ease_factor: 2.6 }],
+    [5, { repetitions: 1, interval_days: 3, ease_factor: 2.6 }],
   ])('first review with quality %i', async (quality, expected) => {
     const card = await newCard((await newDeck()).id);
     const since = Date.now();
@@ -165,13 +165,12 @@ describe('spaced repetition', () => {
     expect(res.body).toMatchObject({ id: card.id, deck_id: card.deck_id, word: card.word, translation: card.translation, position: 0, ...expected });
     expect(res.body.nextReview).toMatch(/^\d{4}-\d\d-\d\d$/);
     expect(res.body.due_date).toBe(res.body.nextReview);
-    expect(inDays(1, since)).toContain(res.body.nextReview);
+    expect(inDays(expected.interval_days, since)).toContain(res.body.nextReview);
     expect(await cardsOf(card.deck_id)).toMatchObject([{ ...expected, due_date: res.body.nextReview }]);
   });
 
   test.each([
     ['fail: 0 to 2 start over at one day', [0, 1, 2], { repetitions: 0, interval_days: 1 }],
-    ['pass: 3 (Hard) to 5 go on to interval x ease', [3, 4, 5], { repetitions: 4, interval_days: 38 }],
   ])('%s', async (_, qualities, expected) => {
     const deck = await newDeck();
     for (const quality of qualities) {
@@ -179,6 +178,13 @@ describe('spaced repetition', () => {
       await api.put(`/api/cards/${card.id}`).send({ ease_factor: 2.5, interval_days: 15, repetitions: 3, due_date: '2026-01-01' });
       expect((await review(card, quality)).body).toMatchObject(expected);
     }
+  });
+
+  // Good goes on by interval x ease; Hard comes back sooner and Easy later.
+  test.each([[3, 18], [4, 38], [5, 49]])('a known card graded %i comes back in %i days', async (quality, days) => {
+    const card = await newCard((await newDeck()).id);
+    await api.put(`/api/cards/${card.id}`).send({ ease_factor: 2.5, interval_days: 15, repetitions: 3, due_date: '2026-01-01' });
+    expect((await review(card, quality)).body).toMatchObject({ repetitions: 4, interval_days: days });
   });
 
   test('intervals grow 1, 6, then by the ease factor, and the due date follows', async () => {
