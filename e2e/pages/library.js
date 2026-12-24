@@ -114,12 +114,12 @@ class Library {
   // Several decks at once ----------------------------------------------------------------------------
 
   async selectDecks(names) {
-    await this.main.getByRole('button', { name: 'Edit', exact: true }).click();
+    await this.main.getByRole('button', { name: 'Select', exact: true }).click();
     for (const name of names) await this.tile(name).click();
   }
 
   async selectAllDecks() {
-    await this.main.getByRole('button', { name: 'Edit', exact: true }).click();
+    await this.main.getByRole('button', { name: 'Select', exact: true }).click();
     await this.main.locator('label', { hasText: 'Select all' }).click();
   }
 

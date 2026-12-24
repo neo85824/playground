@@ -8,10 +8,10 @@ const MODES = { card: 'Card Mode', learn: 'Learn Mode', quiz: 'Quiz Mode', revie
 class Deck {
   constructor(page) {
     this.page = page;
-    this.rows = page.locator('.divide-y > div');
-    this.header = page.locator('h1').locator('xpath=../..');
-    this.toolbar = page.getByRole('heading', { name: 'Cards', exact: true }).locator('xpath=..');
-    this.dialog = page.locator('.fixed.inset-0');
+    this.rows = page.getByTestId('card');
+    this.header = page.getByTestId('deck-head');
+    this.toolbar = page.getByTestId('cards-toolbar');
+    this.dialog = page.getByRole('dialog');
   }
 
   async open(id) {
@@ -28,8 +28,7 @@ class Deck {
   // Name and description -----------------------------------------------------------------------------
 
   async startEditInfo({ name, description }) {
-    await this.header.hover();
-    await this.header.getByRole('button', { name: 'Edit' }).click();
+    await this.header.getByRole('button', { name: 'Edit deck' }).click();
     if (name !== undefined) await this.page.getByPlaceholder('Deck name').fill(name);
     if (description !== undefined) await this.page.getByPlaceholder('Description (optional)').fill(description);
   }
@@ -50,10 +49,10 @@ class Deck {
   row(word) { return this.rows.filter({ has: this.page.getByText(word, { exact: true }) }); }
 
   /** The words in the card list, from top to bottom. */
-  expectWords(words) { return expect(this.rows.locator('span:first-of-type')).toHaveText(words); }
+  expectWords(words) { return expect(this.page.getByTestId('card-word')).toHaveText(words); }
 
   async addCard(word, translation) {
-    await this.toolbar.getByRole('button', { name: '+ Add Card' }).click();
+    await this.page.getByRole('button', { name: '+ Add card' }).click();
     await this.page.getByPlaceholder('Word', { exact: true }).fill(word);
     await this.page.getByPlaceholder('Translation', { exact: true }).fill(translation);
     await this.page.getByRole('button', { name: 'Save' }).click();
@@ -69,13 +68,12 @@ class Deck {
   selectAll() { return this.page.locator('label', { hasText: 'Select all' }).click(); }
 
   async startAddCard(word, translation) {
-    await this.toolbar.getByRole('button', { name: '+ Add Card' }).click();
+    await this.page.getByRole('button', { name: '+ Add card' }).click();
     await this.page.getByPlaceholder('Word', { exact: true }).fill(word);
     await this.page.getByPlaceholder('Translation', { exact: true }).fill(translation);
   }
 
   async startEditCard(word, pair) {
-    await this.row(word).hover();
     await this.row(word).getByRole('button', { name: 'Edit' }).click();
     await this.startEditCardFields(pair);
   }
@@ -99,7 +97,6 @@ class Deck {
   }
 
   async pressDelete(word) {
-    await this.row(word).hover();
     await this.row(word).getByRole('button', { name: 'Delete' }).click();
   }
 
@@ -108,7 +105,7 @@ class Deck {
 
   search(text) { return this.toolbar.getByPlaceholder('Search…').fill(text); }
 
-  startSelecting() { return this.toolbar.getByRole('button', { name: 'Edit' }).click(); }
+  startSelecting() { return this.toolbar.getByRole('button', { name: 'Select', exact: true }).click(); }
 
   async selectCards(words) {
     await this.startSelecting();
@@ -122,8 +119,12 @@ class Deck {
   }
 
   deleteSelected() {
-    return confirming(this.page, () => this.page.getByRole('button', { name: 'Delete', exact: true }).click());
+    return confirming(this.page, () => this.page.getByTestId('bulk').getByRole('button', { name: 'Delete', exact: true }).click());
   }
+
+  undoBar() { return this.page.getByTestId('undo'); }
+  undoDelete() { return this.undoBar().getByRole('button', { name: 'Undo' }).click(); }
+  folderSelect() { return this.header.getByRole('combobox'); }
 
   // Import and export --------------------------------------------------------------------------------
 
@@ -132,7 +133,7 @@ class Deck {
   importResult() { return this.dialog.getByRole('status'); }
 
   async startPaste(text) {
-    await this.toolbar.getByRole('button', { name: 'Paste Text' }).click();
+    await this.toolbar.getByRole('button', { name: 'Paste text' }).click();
     if (text !== undefined) await this.dialog.locator('textarea').fill(text);
   }
 

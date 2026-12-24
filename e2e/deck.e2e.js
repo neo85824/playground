@@ -98,6 +98,37 @@ test.describe('cards', () => {
     await deck.deleteSelected();
     await expect.poll(() => api.pairs(id)).toEqual([['Cat', '貓'], ['Bird', '鳥']]);
   });
+
+  test('deleted cards can be brought back, with their schedule', async ({ deck, api }) => {
+    const { id, cards } = await api.addDeck({ cards: ANIMALS });
+    await api.call('POST', `/api/cards/${cards[0].id}/review`, { quality: 5 });
+    const before = (await api.call('GET', `/api/decks/${id}`)).cards;
+    await deck.open(id);
+
+    await deck.deleteCard('Dog');
+    await deck.expectWords(['Cat', 'Bird', 'Hotdog']);
+    await deck.selectCards(['Bird']);
+    await deck.deleteSelected();
+    await deck.expectWords(['Cat', 'Hotdog']);
+    await expect(deck.undoBar()).toContainText('Deleted 2 cards');
+
+    await deck.undoDelete();
+    await deck.expectWords(['Dog', 'Cat', 'Bird', 'Hotdog']);
+    await expect(deck.undoBar()).toBeHidden();
+    expect((await api.call('GET', `/api/decks/${id}`)).cards).toEqual(before);
+  });
+
+  test('the deck can be moved to a folder and out of it', async ({ deck, api }) => {
+    const folder = await api.call('POST', '/api/folders', { name: 'Trips' });
+    const { id, name } = await api.addDeck({ cards: ANIMALS });
+    await deck.open(id);
+
+    await deck.folderSelect().selectOption({ label: 'Trips' });
+    await expect.poll(async () => (await api.call('GET', `/api/decks/${id}`)).folder_id).toBe(folder.id);
+    await deck.folderSelect().selectOption({ label: 'No folder' });
+    await expect.poll(async () => (await api.call('GET', `/api/decks/${id}`)).folder_id).toBe(null);
+    await deck.expectName(name);
+  });
 });
 
 test.describe('importing', () => {

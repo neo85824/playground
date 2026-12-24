@@ -80,70 +80,62 @@ export function useImport(deckId, source, onImported) {
 export default function ImportPreview({ state }) {
   const { preview, error, reading, failed, result, file } = state;
   if (result) {
-    return (
-      <p role="status" className="mt-4 text-sm text-emerald-600 dark:text-emerald-400 font-medium">
-        {result.imported} added, {result.skipped} skipped
-      </p>
-    );
+    return <p role="status" className="import done-note">{result.imported} added, {result.skipped} skipped</p>;
   }
   return (
-    <div data-testid="import-preview" className="mt-4 text-sm text-gray-600 dark:text-gray-300 space-y-2">
-      {failed && <p role="alert" className="text-red-500">{failed}</p>}
+    <div data-testid="import-preview" className="import">
+      {failed && <p role="alert" className="alert">{failed}</p>}
       {error && (
-        <p role="alert" className="text-red-500">
-          Could not read it. {error}{' '}
-          <button type="button" onClick={state.retry} className="underline">Retry</button>
+        <p role="alert" className="alert">
+          Could not read it. {error}
+          <button type="button" className="btn" onClick={state.retry}>Retry</button>
         </p>
       )}
-      {reading && <p className="text-gray-400">Reading…</p>}
+      {reading && <p className="meta">Reading…</p>}
       {/* Also offered when the chosen encoding could not be read, so that another one can be chosen. */}
       {file && (state.encoding || (preview && !error)) && (
-        <label className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-          Text looks wrong? Read it as
-          <select
-            value={state.encoding || preview.encoding}
-            onChange={(e) => state.setEncoding(e.target.value)}
-            className="border border-gray-200 dark:border-gray-600 dark:bg-gray-700 rounded px-2 py-1"
-          >
+        <label className="import-encoding">
+          <span className="label">Text looks wrong? Read it as</span>
+          <select className="input" value={state.encoding || preview.encoding} onChange={(e) => state.setEncoding(e.target.value)}>
             {ENCODINGS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
       )}
       {!error && preview && (
         <>
-          <p className="font-medium text-gray-800 dark:text-gray-100">
+          <p className="import-count">
             {plural(preview.importable, 'card')}
             {preview.duplicates > 0 && `, ${preview.duplicates} already there`}
             {preview.skipped.length > 0 && `, ${plural(preview.skipped.length, 'row')} left out`}
           </p>
-          <p className="text-xs text-gray-400">
+          <p className="meta">
             Columns separated by {SEPARATORS[preview.delimiter]}.{' '}
             {preview.header.found
               ? `Header found: ${preview.header.word} and ${preview.header.translation}.`
               : 'No header: the first column is the word, the second the translation.'}
           </p>
           {preview.rows.some((row) => `${row.word}${row.translation}`.includes('\ufffd')) && (
-            <p className="text-xs text-orange-600">Some characters could not be read (shown as {'\ufffd'}).</p>
+            <p className="warn">Some characters could not be read (shown as {'\ufffd'}).</p>
           )}
           {preview.rows.length > 0 && (
-            <table className="w-full table-fixed text-xs">
+            <table className="import-rows">
               <tbody>
                 {preview.rows.slice(0, ROWS_SHOWN).map((row) => (
-                  <tr key={row.line} className="border-t border-gray-100 dark:border-gray-700 align-top">
-                    <td className="py-1 pr-2 break-words">{row.word}</td>
-                    <td className="py-1 pr-2 break-words">{row.translation}</td>
-                    <td className="py-1 w-20 text-right text-orange-500">{row.status === 'duplicate' && 'duplicate'}</td>
+                  <tr key={row.line}>
+                    <td>{row.word}</td>
+                    <td>{row.translation}</td>
+                    <td className="warn">{row.status === 'duplicate' && 'duplicate'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
-          {preview.rows.length > ROWS_SHOWN && <p className="text-xs text-gray-400">and {preview.rows.length - ROWS_SHOWN} more</p>}
+          {preview.rows.length > ROWS_SHOWN && <p className="meta">and {preview.rows.length - ROWS_SHOWN} more</p>}
           {preview.skipped.slice(0, 3).map((row) => (
-            <p key={row.line} className="text-xs text-gray-400 break-words">Line {row.line}, {row.reason}: {row.text.slice(0, 80)}</p>
+            <p key={row.line} className="meta">Line {row.line}, {row.reason}: {row.text.slice(0, 80)}</p>
           ))}
           {preview.duplicates > 0 && (
-            <label className="flex items-center gap-2">
+            <label className="check">
               <input type="checkbox" checked={state.skipDuplicates} onChange={(e) => state.setSkipDuplicates(e.target.checked)} />
               Skip duplicates
             </label>
@@ -157,17 +149,10 @@ export default function ImportPreview({ state }) {
 /** Cancel and Import, or Done once it is in. */
 export function ImportButtons({ state, onClose }) {
   return (
-    <div className="flex gap-3 mt-5">
-      <button type="button" onClick={onClose} className="flex-1 py-2 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 text-sm">
-        {state.result ? 'Done' : 'Cancel'}
-      </button>
+    <div className="sheet-foot">
+      <button type="button" className="btn" onClick={onClose}>{state.result ? 'Done' : 'Cancel'}</button>
       {!state.result && (
-        <button
-          type="button"
-          onClick={state.run}
-          disabled={!state.count || state.importing}
-          className="flex-1 py-2 rounded-lg bg-indigo-500 text-white text-sm font-medium hover:bg-indigo-600 disabled:opacity-50"
-        >
+        <button type="button" className="btn go" onClick={state.run} disabled={!state.count || state.importing}>
           {state.importing ? 'Importing…' : state.count ? `Import ${plural(state.count, 'card')}` : 'Import'}
         </button>
       )}

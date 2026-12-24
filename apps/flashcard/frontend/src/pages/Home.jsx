@@ -309,7 +309,7 @@ export default function Home() {
                   ))}
                 </div>
               )}
-              {decks.length > 0 && !editMode && <button type="button" className="btn" onClick={enterEditMode}>Edit</button>}
+              {decks.length > 0 && !editMode && <button type="button" className="btn" onClick={enterEditMode}>Select</button>}
               {!editMode && <button type="button" className="btn" onClick={openNewDeck}>New deck</button>}
             </div>
 
