@@ -155,6 +155,34 @@ describe('APIs on an old-format database', () => {
   }, 10000);
 });
 
+describe('bad requests', () => {
+  test('a malformed JSON body is a JSON 400', async () => {
+    expectError(await api.post('/api/decks').type('json').send('{bad'), 400);
+  });
+
+  // Whatever goes wrong, an answer should never contain file paths of the server.
+  test('errors do not show a stack trace', async () => {
+    const res = await api.post('/api/decks/999999/cards').send({ word: 'a', translation: 'b' });
+    expect(res.text).not.toMatch(/node_modules|\.js:\d+/);
+  });
+
+  test('an import file over 5 MB is a JSON 413', async () => {
+    const big = Buffer.from(`word,translation\n${'a,b\n'.repeat(1.5 * 1024 * 1024)}`);
+    const [deck] = (await api.get('/api/decks')).body;
+    expectError(await api.post(`/api/decks/${deck.id}/import`).attach('file', big, 'big.csv'), 413);
+    expect((await api.get('/api/health')).status).toBe(200);
+  });
+
+  // The error used to go uncaught, and the whole server exited, scheduler included.
+  test('a login that is not text does not stop the server', async () => {
+    await api.post('/api/auth/register').send({ username: 'a', password: 'b' });
+    for (const body of [{ username: 'a', password: 123 }, { username: { a: 1 }, password: 'b' }]) {
+      expect([400, 401]).toContain((await api.post('/api/auth/login').send(body)).status);
+    }
+    expect((await api.get('/api/health')).status).toBe(200);
+  });
+});
+
 describe('known defects, expected to change', () => {
   // Should be a 404 with { error }; today it is the portal page with status 200, which hides typos and old clients.
   defect('an unknown API address is a JSON 404', async () => {
@@ -162,29 +190,8 @@ describe('known defects, expected to change', () => {
     expectError(await api.post('/api/nope'), 404);
   });
 
-  // Should be a 400 with { error }; today it is an HTML page with a stack trace and server paths.
-  defect('a malformed JSON body is a JSON 400', async () => {
-    expectError(await api.post('/api/decks').type('json').send('{bad'), 400);
-  });
-
-  // Whatever goes wrong, an answer should never contain file paths of the server.
-  defect('errors do not show a stack trace', async () => {
-    const res = await api.post('/api/decks/999999/cards').send({ word: 'a', translation: 'b' });
-    expect(res.text).not.toMatch(/node_modules|\.js:\d+/);
-  });
-
   // Should be a 404. Today a page left open across a deploy gets HTML where it asked for a script, and stays blank.
   defect.each(['/flashcard', '/notifications'])('a missing file under %s/assets/ is a 404', async (base) => {
     expect((await api.get(`${base}/assets/gone-12345678.js`)).status).toBe(404);
-  });
-
-  // Should be a 400 or 401. Today the error is never caught and the whole server exits, scheduler included.
-  // Runs last because of that.
-  defect('a login that is not text does not stop the server', async () => {
-    await api.post('/api/auth/register').send({ username: 'a', password: 'b' });
-    for (const body of [{ username: 'a', password: 123 }, { username: { a: 1 }, password: 'b' }]) {
-      expect([400, 401]).toContain((await api.post('/api/auth/login').send(body)).status);
-    }
-    expect((await api.get('/api/health')).status).toBe(200);
   });
 });

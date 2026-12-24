@@ -118,6 +118,11 @@ describe('flashcard accounts', () => {
   });
 });
 
+// Used to be a 500 that showed bcrypt's internal message. (Logging in that way was worse: see server/tests.)
+test('registering with a password that is not text is a 400', async () => {
+  expectError(await api.post('/api/auth/register').send({ username: 'a', password: 123 }), 400);
+});
+
 describe('known defects, expected to change', () => {
   // Should be a readable 4xx, not a 500 page with a stack trace; it happens when the card was deleted in another tab.
   defect('learning a card that no longer exists is a client error', async () => {
@@ -131,10 +136,5 @@ describe('known defects, expected to change', () => {
     const res = await api.post('/api/sessions/quiz').send({ deck_id: MISSING, score: 1, total: 2 });
     expect([400, 404]).toContain(res.status);
     expectError(res, res.status);
-  });
-
-  // Should be a 400; today it is a 500 that shows bcrypt's internal message. (Logging in that way is worse: see server/tests.)
-  defect('registering with a password that is not text is a 400', async () => {
-    expectError(await api.post('/api/auth/register').send({ username: 'a', password: 123 }), 400);
   });
 });

@@ -7,7 +7,10 @@ const db = require('../db');
 
 const router = express.Router();
 
-const upload = multer({ dest: path.join(__dirname, '../uploads/') });
+const upload = multer({
+  dest: path.join(__dirname, '../uploads/'),
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
 
 router.get('/', (req, res) => {
   const { folder_id } = req.query;
@@ -83,14 +86,27 @@ router.post('/:id/import', upload.single('file'), (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'file required' });
 
   const deckId = req.params.id;
-  const deck = db.prepare('SELECT id FROM decks WHERE id = ?').get(deckId);
-  if (!deck) {
-    fs.unlinkSync(req.file.path);
-    return res.status(404).json({ error: 'deck not found' });
+  const findDeck = () => db.prepare('SELECT id FROM decks WHERE id = ?').get(deckId);
+  let removed = false;
+  const removeUpload = () => {
+    if (!removed) fs.rm(req.file.path, { force: true }, () => {});
+    removed = true;
+  };
+  const noDeck = () => res.status(404).json({ error: 'deck not found' });
+  // Nothing thrown inside a stream event reaches Express: caught here, or the whole server exits.
+  const fail = (err) => {
+    removeUpload();
+    console.error(`[Flashcard] import into deck ${deckId} failed:`, err);
+    if (!res.headersSent) res.status(500).json({ error: 'import failed' });
+  };
+  if (!findDeck()) {
+    removeUpload();
+    return noDeck();
   }
 
   const rows = [];
   fs.createReadStream(req.file.path)
+    .on('error', fail)
     .pipe(csv())
     .on('data', (row) => {
       const word = (row.word || row.Word || '').trim();
@@ -98,22 +114,25 @@ router.post('/:id/import', upload.single('file'), (req, res) => {
       if (word && translation) rows.push({ word, translation });
     })
     .on('end', () => {
-      fs.unlinkSync(req.file.path);
-      if (rows.length === 0) return res.json({ imported: 0, skipped: 0 });
+      try {
+        removeUpload();
+        // The deck may have been deleted while the file was being read.
+        if (!findDeck()) return noDeck();
+        if (rows.length === 0) return res.json({ imported: 0, skipped: 0 });
 
-      const insert = db.prepare('INSERT INTO cards (deck_id, word, translation, position) VALUES (?, ?, ?, ?)');
-      const insertMany = db.transaction((items, startPos) => {
-        items.forEach((item, i) => insert.run(deckId, item.word, item.translation, startPos + i));
-      });
-      const startPos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE deck_id = ?')
-        .get(deckId).next;
-      insertMany(rows, startPos);
-      res.json({ imported: rows.length, skipped: 0 });
+        const insert = db.prepare('INSERT INTO cards (deck_id, word, translation, position) VALUES (?, ?, ?, ?)');
+        const insertMany = db.transaction((items, startPos) => {
+          items.forEach((item, i) => insert.run(deckId, item.word, item.translation, startPos + i));
+        });
+        const startPos = db.prepare('SELECT COALESCE(MAX(position), -1) + 1 AS next FROM cards WHERE deck_id = ?')
+          .get(deckId).next;
+        insertMany(rows, startPos);
+        res.json({ imported: rows.length, skipped: 0 });
+      } catch (err) {
+        fail(err);
+      }
     })
-    .on('error', (err) => {
-      fs.unlinkSync(req.file.path);
-      res.status(500).json({ error: err.message });
-    });
+    .on('error', fail);
 });
 
 // Cards due for spaced repetition today (or never reviewed)

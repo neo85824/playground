@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const path = require('path');
+const errorHandler = require('./error-handler');
 
 require('../apps/notifications/backend/db');
 require('../apps/flashcard/backend/db');
@@ -44,6 +45,8 @@ app.use(express.static(portalDir));
 app.get('*', (req, res) => {
   res.sendFile(path.join(portalDir, 'index.html'));
 });
+
+app.use(errorHandler);
 
 app.listen(PORT, () => {
   console.log(`Playground running on http://localhost:${PORT}`);

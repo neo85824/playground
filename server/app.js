@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 
 const { createAuth } = require('./auth');
+const errorHandler = require('./error-handler');
 
 const root = path.join(__dirname, '..');
 const portalDir = path.join(root, 'apps/playground/public');
@@ -82,17 +83,7 @@ function createApp({ env = process.env } = {}) {
   app.use(express.static(portalDir, { setHeaders: cacheRules }));
   app.get('*', (req, res) => res.sendFile(path.join(portalDir, 'index.html'), { headers: { 'Cache-Control': 'no-cache' } }));
 
-  // Express recognises an error handler by its four parameters.
-  app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
-    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : err.status || err.statusCode || 500;
-    if (status >= 500) console.error(`[Server] ${req.method} ${req.path}:`, err);
-    if (res.headersSent) return res.destroy();
-    let message = err.message;
-    if (status === 413) message = 'That is too large.';
-    else if (err.type === 'entity.parse.failed') message = 'The request is not valid JSON.';
-    else if (status >= 500) message = 'Something went wrong on the server.';
-    res.status(status).json({ error: message });
-  });
+  app.use(errorHandler);
 
   return { app, auth };
 }
