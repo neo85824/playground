@@ -21,8 +21,8 @@ function inTaipei(stored) {
   return { month: Number(local.slice(5, 7)), day: Number(local.slice(8, 10)), time: local.slice(11, 16) };
 }
 
-/** Calendar date `days` from now, as stored in cards.due_date. */
-const dateFromNow = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+/** Calendar date `days` from now in Taipei, as stored in cards.due_date. */
+const dateFromNow = (days) => new Date(Date.now() + 8 * 3600_000 + days * 86_400_000).toISOString().slice(0, 10);
 
 const SCHEDULE_FIELDS = ['ease_factor', 'interval_days', 'repetitions', 'due_date'];
 

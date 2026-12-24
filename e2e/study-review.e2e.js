@@ -13,9 +13,9 @@ const GRADES = Object.keys(FIRST_REVIEW);
 const known = (daysOverdue) => ({ ease_factor: 2.6, interval_days: 15, repetitions: 3, due_date: dateFromNow(-daysOverdue) });
 const LATER = { ease_factor: 2.5, interval_days: 6, repetitions: 2, due_date: dateFromNow(3) };
 
-/** Due dates may be counted from the UTC or the Taipei calendar day. */
+/** Due dates are counted from the calendar day in Taipei. */
 function expectDueIn(days, dueDate) {
-  expect([dateFromNow(days), dateFromNow(days + 8 / 24)]).toContain(dueDate);
+  expect(dueDate).toBe(dateFromNow(days));
 }
 
 test('the four grades schedule a card as before', async ({ api, review }) => {

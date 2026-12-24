@@ -4,6 +4,7 @@ const csv = require('csv-parser');
 const fs = require('fs');
 const path = require('path');
 const db = require('../db');
+const { today } = require('../day');
 
 const router = express.Router();
 
@@ -137,12 +138,11 @@ router.post('/:id/import', upload.single('file'), (req, res) => {
 
 // Cards due for spaced repetition today (or never reviewed)
 router.get('/:id/due', (req, res) => {
-  const today = new Date().toISOString().split('T')[0];
   const cards = db.prepare(`
     SELECT * FROM cards
     WHERE deck_id = ? AND (due_date IS NULL OR due_date <= ?)
     ORDER BY due_date ASC, id ASC
-  `).all(req.params.id, today);
+  `).all(req.params.id, today());
   res.json(cards);
 });
 

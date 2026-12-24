@@ -1,5 +1,6 @@
 const express = require('express');
 const db = require('../db');
+const { today, addDays } = require('../day');
 
 const router = express.Router();
 
@@ -66,9 +67,7 @@ router.post('/:id/review', (req, res) => {
     card.interval_days ?? 0
   );
 
-  const due = new Date();
-  due.setDate(due.getDate() + intervalDays);
-  const dueDate = due.toISOString().split('T')[0];
+  const dueDate = addDays(today(), intervalDays);
 
   db.prepare(
     'UPDATE cards SET repetitions = ?, ease_factor = ?, interval_days = ?, due_date = ? WHERE id = ?'

@@ -265,6 +265,24 @@ describe('undoing a review (the app puts the old schedule back with PUT)', () =>
   });
 });
 
+describe('days in Taipei', () => {
+  // Days should change at midnight in Taipei. They used to change at 08:00, because dates were taken in UTC.
+  test('before 08:00 in Taipei, cards due that day are already due', async () => {
+    const deck = await newDeck();
+    const card = await newCard(deck.id);
+    await api.put(`/api/cards/${card.id}`).send({ due_date: '2027-03-11' });
+    freezeDate('2027-03-11T07:30:00+08:00');
+    expect((await api.get(`/api/decks/${deck.id}/due`)).body).toMatchObject([{ id: card.id }]);
+  });
+
+  // "Tomorrow" as seen from Taipei; it used to be the same day, so the card came back within half an hour.
+  test('before 08:00 in Taipei, a one-day interval ends the next day', async () => {
+    const card = await newCard((await newDeck()).id);
+    freezeDate('2027-03-11T07:30:00+08:00');
+    expect((await review(card, 4)).body.nextReview).toBe('2027-03-12');
+  });
+});
+
 describe('known defects, expected to change', () => {
   // Should be a 404 with { error }, not a 500 page with a stack trace.
   defect('adding a card to an unknown deck is a 404', async () => {
@@ -299,19 +317,4 @@ describe('known defects, expected to change', () => {
     expectError(await api.put(`/api/cards/${card.id}`).send({ due_date: 'someday' }), 400);
   });
 
-  // Days should change at midnight in Taipei. Today they change at 08:00, because dates are taken in UTC.
-  defect('before 08:00 in Taipei, cards due that day are already due', async () => {
-    const deck = await newDeck();
-    const card = await newCard(deck.id);
-    await api.put(`/api/cards/${card.id}`).send({ due_date: '2027-03-11' });
-    freezeDate('2027-03-11T07:30:00+08:00');
-    expect((await api.get(`/api/decks/${deck.id}/due`)).body).toMatchObject([{ id: card.id }]);
-  });
-
-  // Should be "tomorrow" as seen from Taipei; today it is the same day, so the card comes back within half an hour.
-  defect('before 08:00 in Taipei, a one-day interval ends the next day', async () => {
-    const card = await newCard((await newDeck()).id);
-    freezeDate('2027-03-11T07:30:00+08:00');
-    expect((await review(card, 4)).body.nextReview).toBe('2027-03-12');
-  });
 });
