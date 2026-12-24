@@ -12,7 +12,7 @@ const PORT = process.env.PORT || 3002;
 let stopBackups = () => {};
 
 const server = app.listen(PORT, () => {
-  console.log(`Playground running on http://localhost:${PORT}`);
+  console.log(`Playground running on http://localhost:${server.address().port}`);
   console.log(`[Server] Owner login is ${auth.enabled ? 'on' : 'off'}`);
   if (auth.weak) console.warn('[Server] OWNER_PASSWORD is short: use at least 10 characters.');
   scheduler.start();

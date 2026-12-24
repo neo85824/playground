@@ -8,7 +8,6 @@ process.env.FLASHCARD_DB_PATH = ':memory:';
 const Database = require('better-sqlite3');
 const { spawn } = require('child_process');
 const fs = require('fs');
-const net = require('net');
 const os = require('os');
 const path = require('path');
 const request = require('supertest');
@@ -103,22 +102,18 @@ test('index.js swaps in a queued restore before it opens the database', async ()
   live.close();
   backup.stageRestore('flashcards', saved.file, env);
 
-  const port = await new Promise((resolve) => {
-    const probe = net.createServer();
-    probe.listen(0, () => { const { port: free } = probe.address(); probe.close(() => resolve(free)); });
-  });
   const child = spawn(process.execPath, ['-r', path.join(root, 'e2e/support/no-network.cjs'), path.join(root, 'server/index.js')],
-    { cwd: data, env: { ...env, PORT: String(port) } });
+    { cwd: data, env: { ...env, PORT: '0' } }); // the system picks a port nobody else can take first
   const exited = new Promise((resolve) => child.once('exit', resolve));
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => { output += chunk; });
   try {
-    const server = request(`http://127.0.0.1:${port}`);
-    let decks;
-    for (const giveUp = Date.now() + 8000; !decks;) {
-      // Before the server listens, supertest answers with an empty body instead of failing.
-      decks = await server.get('/api/decks').then((res) => (res.status === 200 ? res.body : null), () => null);
-      if (!decks) await new Promise((resolve) => setTimeout(resolve, 50));
-      if (child.exitCode !== null || Date.now() > giveUp) throw new Error('server did not start');
+    const running = /running on http:\/\/localhost:(\d+)/;
+    for (const giveUp = Date.now() + 10000; !running.test(output);) {
+      if (child.exitCode !== null || Date.now() > giveUp) throw new Error(`server did not start:\n${output}`);
+      await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    const decks = (await request(`http://127.0.0.1:${running.exec(output)[1]}`).get('/api/decks')).body;
     expect(decks).toHaveLength(saved.counts.decks);
   } finally {
     child.kill('SIGTERM');

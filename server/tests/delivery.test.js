@@ -3,7 +3,6 @@
  * lost, and each reminder arrives once through a slow answer, a restart, a crash and an outage.
  */
 const fs = require('fs');
-const net = require('net');
 const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
@@ -15,12 +14,6 @@ jest.setTimeout(30000);
 
 const ROOT = path.join(__dirname, '../..');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const freePort = () => new Promise((resolve) => {
-  const probe = net.createServer().listen(0, () => {
-    const { port } = probe.address();
-    probe.close(() => resolve(port));
-  });
-});
 
 let dir;
 let env;
@@ -45,13 +38,14 @@ afterEach(async () => {
 const discord = (mode) => fs.writeFileSync(env.MOCK_DISCORD_MODE_FILE, mode);
 
 async function start() {
-  const port = await freePort();
-  base = `http://127.0.0.1:${port}`;
+  const from = output.length;
   child = spawn(process.execPath, [
     '-r', path.join(ROOT, 'e2e/support/no-network.cjs'), '-r', path.join(__dirname, 'support/fast-cron.js'), path.join(ROOT, 'server/index.js'),
-  ], { cwd: dir, env: { ...env, PORT: String(port) } });
+  ], { cwd: dir, env: { ...env, PORT: '0' } }); // the system picks a port nobody else can take first
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => { output += data; });
-  await until(() => request(base).get('/api/health').then((res) => res.status === 200, () => false), 'the server to start');
+  const running = /running on http:\/\/localhost:(\d+)/;
+  await until(() => running.test(output.slice(from)), 'the server to start');
+  base = `http://127.0.0.1:${running.exec(output.slice(from))[1]}`;
 }
 
 async function stop(signal = 'SIGTERM') {
