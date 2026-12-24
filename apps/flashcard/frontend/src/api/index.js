@@ -16,6 +16,8 @@ export const createDeck = (data) => api.post('/decks', data).then(r => r.data);
 export const updateDeck = (id, data) => api.put(`/decks/${id}`, data).then(r => r.data);
 export const deleteDeck = (id) => api.delete(`/decks/${id}`).then(r => r.data);
 
+export const restoreDeck = (deck) => api.post('/decks/restore', { deck }).then(r => r.data);
+
 export const getCards = (deckId) => api.get(`/decks/${deckId}/cards`).then(r => r.data);
 export const addCard = (deckId, data) => api.post(`/decks/${deckId}/cards`, data).then(r => r.data);
 export const updateCard = (id, data) => api.put(`/cards/${id}`, data).then(r => r.data);

@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getFolders, getDecks, createDeck, deleteDeck, updateDeck, createFolder, updateFolder, deleteFolder } from '../api';
+import { getFolders, getDecks, createDeck, deleteDeck, restoreDeck, updateDeck, createFolder, updateFolder, deleteFolder, reason } from '../api';
 import FolderSidebar from '../components/Folder/FolderSidebar';
 import { useTheme } from '../context/ThemeContext';
 
@@ -60,11 +60,14 @@ function PencilIcon({ className = 'w-4 h-4' }) {
   );
 }
 
+const UNDO_MS = 10_000;
+const plural = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
 export default function Home() {
   const navigate = useNavigate();
   const { dark, toggle } = useTheme();
   const [folders, setFolders] = useState([]);
-  const [decks, setDecks] = useState([]);
+  const [loaded, setLoaded] = useState({ folder: undefined, decks: null, failed: false });
   const [selectedFolder, setSelectedFolder] = useState(null);
   const [showNewDeck, setShowNewDeck] = useState(false);
   const [newDeckName, setNewDeckName] = useState('');
@@ -78,40 +81,130 @@ export default function Home() {
   const [mobileNewFolderName, setMobileNewFolderName] = useState('');
   const [mobileEditFolderId, setMobileEditFolderId] = useState(null);
   const [mobileEditFolderName, setMobileEditFolderName] = useState('');
+  const [problem, setProblem] = useState('');
+  const [undo, setUndo] = useState(null); // { decks, error } just deleted
+  const [busy, setBusy] = useState(false);
+  const working = useRef(false);
+  const requests = useRef(0);
+  const folderNow = useRef(selectedFolder);
+  folderNow.current = selectedFolder;
 
   useEffect(() => { loadFolders(); }, []);
-  useEffect(() => { loadDecks(); }, [selectedFolder]);
+  useEffect(() => {
+    setSelectedDecks(new Set());
+    setShowMoveDropdown(false);
+    setProblem('');
+    loadDecks();
+  }, [selectedFolder]);
+  useEffect(() => {
+    if (!undo || undo.error || busy) return undefined;
+    const timer = setTimeout(() => setUndo(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [undo, busy]);
+
+  // Decks of another folder are never shown, or selected, under this folder's name.
+  const fresh = loaded.folder === selectedFolder;
+  const decks = (fresh && loaded.decks) || [];
+  const loading = !fresh || (!loaded.decks && !loaded.failed);
 
   async function loadFolders() {
-    const data = await getFolders();
-    setFolders(data);
+    try {
+      setFolders(await getFolders());
+    } catch (e) {
+      setProblem(`Could not load the folders. ${reason(e)}`);
+    }
   }
 
   async function loadDecks() {
-    const data = await getDecks(selectedFolder === null ? undefined : selectedFolder);
-    setDecks(data);
+    const folder = folderNow.current;
+    const request = ++requests.current; // only the answer to the latest request counts
+    try {
+      const data = await getDecks(folder === null ? undefined : folder);
+      if (request === requests.current) setLoaded({ folder, decks: data, failed: false });
+    } catch {
+      if (request === requests.current) setLoaded((old) => ({ folder, decks: old.folder === folder ? old.decks : null, failed: true }));
+    }
   }
 
-  async function handleCreateDeck(e) {
+  function reload() {
+    setProblem('');
+    setLoaded((old) => ({ ...old, failed: false }));
+    loadFolders();
+    loadDecks();
+  }
+
+  /** Runs one change at a time: a second tap while one is being saved does nothing. */
+  async function oneAtATime(change) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setProblem('');
+    try {
+      await change();
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+
+  function openNewDeck() {
+    setNewDeckFolder(selectedFolder ?? '');
+    setShowNewDeck(true);
+  }
+
+  function handleCreateDeck(e) {
     e.preventDefault();
     if (!newDeckName.trim()) return;
-    const deck = await createDeck({
-      name: newDeckName.trim(),
-      description: newDeckDesc.trim(),
-      folder_id: newDeckFolder || selectedFolder,
+    oneAtATime(async () => {
+      let deck;
+      try {
+        deck = await createDeck({
+          name: newDeckName.trim(),
+          description: newDeckDesc.trim(),
+          folder_id: newDeckFolder || null,
+        });
+      } catch (err) {
+        return setProblem(`The deck was not created. ${reason(err)}`);
+      }
+      setNewDeckName('');
+      setNewDeckDesc('');
+      setShowNewDeck(false);
+      navigate(`/decks/${deck.id}`);
     });
-    setNewDeckName('');
-    setNewDeckDesc('');
-    setNewDeckFolder('');
-    setShowNewDeck(false);
-    navigate(`/decks/${deck.id}`);
   }
 
-  async function handleDeleteDeck(e, id) {
+  /** Deletes the decks, offers to take them back, and returns the ids of those that are still there. */
+  async function removeDecks(ids) {
+    const results = await Promise.allSettled(ids.map((id) => deleteDeck(id)));
+    const gone = results.filter((r) => r.status === 'fulfilled').map((r) => r.value.deck);
+    // 404: it was already deleted elsewhere.
+    const kept = ids.filter((_, i) => results[i].status === 'rejected' && results[i].reason.response?.status !== 404);
+    if (gone.length) setUndo((old) => ({ decks: [...(old?.decks || []), ...gone] }));
+    if (kept.length) {
+      const why = reason(results.find((r) => r.status === 'rejected' && r.reason.response?.status !== 404).reason);
+      setProblem(`${kept.length} of ${plural(ids.length, 'deck')} could not be deleted. ${why}`);
+    }
+    await Promise.all([loadDecks(), loadFolders()]);
+    return kept;
+  }
+
+  function handleUndo() {
+    oneAtATime(async () => {
+      const results = await Promise.allSettled(undo.decks.map((deck) => restoreDeck(deck)));
+      const back = new Set(undo.decks.filter((_, i) => results[i].status === 'fulfilled').map((deck) => deck.id));
+      const failed = results.find((r) => r.status === 'rejected');
+      setUndo((old) => {
+        const left = (old?.decks || []).filter((deck) => !back.has(deck.id));
+        return left.length ? { decks: left, error: failed && `Could not bring back ${plural(left.length, 'deck')}. ${reason(failed.reason)}` } : null;
+      });
+      await Promise.all([loadDecks(), loadFolders()]);
+    });
+  }
+
+  function handleDeleteDeck(e, id) {
     e.stopPropagation();
     if (!confirm('Delete this deck and all its cards?')) return;
-    await deleteDeck(id);
-    loadDecks();
+    oneAtATime(() => removeDecks([id]));
   }
 
   function setView(mode) {
@@ -145,26 +238,52 @@ export default function Home() {
     }
   }
 
-  async function handleBulkDelete() {
+  function handleBulkDelete() {
     if (!confirm(`Delete ${selectedDecks.size} deck(s) and all their cards?`)) return;
-    await Promise.all([...selectedDecks].map(id => deleteDeck(id)));
-    exitEditMode();
-    loadDecks();
+    oneAtATime(async () => {
+      const kept = await removeDecks([...selectedDecks]);
+      if (kept.length) setSelectedDecks(new Set(kept));
+      else exitEditMode();
+    });
   }
 
-  async function handleBulkMoveToFolder(folderId) {
-    await Promise.all([...selectedDecks].map(id => updateDeck(id, { folder_id: folderId || null })));
-    exitEditMode();
-    loadDecks();
+  function handleBulkMoveToFolder(folderId) {
+    oneAtATime(async () => {
+      const ids = [...selectedDecks];
+      const results = await Promise.allSettled(ids.map((id) => updateDeck(id, { folder_id: folderId || null })));
+      const kept = ids.filter((_, i) => results[i].status === 'rejected');
+      if (kept.length) {
+        setProblem(`${kept.length} of ${plural(ids.length, 'deck')} could not be moved. ${reason(results.find((r) => r.status === 'rejected').reason)}`);
+        setSelectedDecks(new Set(kept));
+        setShowMoveDropdown(false);
+      } else {
+        exitEditMode();
+      }
+      await Promise.all([loadDecks(), loadFolders()]);
+    });
   }
 
-  async function handleCreateFolder(e) {
+  /** A folder change from the phone's sheet: one at a time, failures said. */
+  function changeFolders(change) {
+    oneAtATime(async () => {
+      try {
+        await change();
+      } catch (e) {
+        setShowFolderManager(false);
+        setProblem(`The folder was not changed. ${reason(e)}`);
+      }
+      await loadFolders();
+    });
+  }
+
+  function handleCreateFolder(e) {
     e.preventDefault();
     if (!mobileNewFolderName.trim()) return;
-    await createFolder(mobileNewFolderName.trim());
-    setMobileNewFolderName('');
-    setShowFolderManager(false);
-    loadFolders();
+    changeFolders(async () => {
+      await createFolder(mobileNewFolderName.trim());
+      setMobileNewFolderName('');
+      setShowFolderManager(false);
+    });
   }
 
   function startMobileRename(folder) {
@@ -177,22 +296,23 @@ export default function Home() {
     setMobileEditFolderName('');
   }
 
-  async function handleRenameFolder(e) {
+  function handleRenameFolder(e) {
     e.preventDefault();
     if (!mobileEditFolderName.trim()) return;
-    await updateFolder(mobileEditFolderId, mobileEditFolderName.trim());
-    cancelMobileRename();
-    loadFolders();
+    changeFolders(async () => {
+      await updateFolder(mobileEditFolderId, mobileEditFolderName.trim());
+      cancelMobileRename();
+    });
   }
 
-  async function handleDeleteFolder(id) {
+  function handleDeleteFolder(id) {
     if (!confirm('Delete folder? Decks inside will become top-level.')) return;
-    await deleteFolder(id);
-    if (selectedFolder === id) {
-      setSelectedFolder(null);
-    }
-    cancelMobileRename();
-    loadFolders();
+    changeFolders(async () => {
+      await deleteFolder(id);
+      if (selectedFolder === id) setSelectedFolder(null);
+      else await loadDecks(); // its decks have no folder now
+      cancelMobileRename();
+    });
   }
 
   const folderName = selectedFolder
@@ -269,7 +389,7 @@ export default function Home() {
             {/* New Deck — desktop only (mobile uses FAB) */}
             {!editMode && (
               <button
-                onClick={() => setShowNewDeck(true)}
+                onClick={openNewDeck}
                 className="hidden sm:block px-4 py-2 bg-indigo-500 text-white rounded-xl font-medium hover:bg-indigo-600 transition-colors shadow-sm text-sm"
               >
                 + New Deck
@@ -335,8 +455,17 @@ export default function Home() {
           </div>
         )}
 
+        {(problem || (fresh && loaded.failed)) && (
+          <p role="alert" className="mb-4 text-sm text-red-500">
+            {problem || 'Could not load the decks.'}{' '}
+            {fresh && loaded.failed && <button onClick={reload} className="underline">Retry</button>}
+          </p>
+        )}
+
         {/* Deck list */}
-        {decks.length === 0 ? (
+        {loading ? (
+          <div className="flex items-center justify-center h-64 text-gray-400 dark:text-gray-500">Loading…</div>
+        ) : loaded.failed && !loaded.decks ? null : decks.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-64 text-gray-400 dark:text-gray-500">
             <p className="text-lg font-medium">No decks yet</p>
             <p className="text-sm mt-1">Create your first deck to get started</p>
@@ -480,7 +609,7 @@ export default function Home() {
             />
             {folders.length > 0 && (
               <select
-                value={newDeckFolder || selectedFolder || ''}
+                value={newDeckFolder}
                 onChange={(e) => setNewDeckFolder(e.target.value)}
                 className="w-full border border-gray-200 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-100 rounded-lg px-3 py-2 text-sm outline-none focus:border-indigo-400"
               >
@@ -490,8 +619,9 @@ export default function Home() {
             )}
             <div className="flex gap-3 pt-1">
               <button type="button" onClick={() => setShowNewDeck(false)} className="flex-1 py-2.5 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors text-sm">Cancel</button>
-              <button type="submit" className="flex-1 py-2.5 rounded-lg bg-indigo-500 text-white font-medium hover:bg-indigo-600 transition-colors text-sm">Create</button>
+              <button type="submit" disabled={busy} className="flex-1 py-2.5 rounded-lg bg-indigo-500 text-white font-medium hover:bg-indigo-600 transition-colors text-sm disabled:opacity-50">Create</button>
             </div>
+            {problem && <p role="alert" className="text-sm text-red-500">{problem}</p>}
           </form>
         </div>
       )}
@@ -619,10 +749,20 @@ export default function Home() {
         </div>
       )}
 
+      {undo && (
+        <div data-testid="undo" role="status" className="fixed left-4 right-4 bottom-36 sm:left-auto sm:right-6 sm:bottom-6 sm:w-96 z-40 flex items-center gap-3 rounded-2xl bg-gray-900 dark:bg-gray-700 text-white text-sm px-4 py-3 shadow-xl">
+          <span className="flex-1 min-w-0 break-words">
+            {undo.error || (undo.decks.length === 1 ? `Deleted ${undo.decks[0].name}` : `Deleted ${undo.decks.length} decks`)}
+          </span>
+          <button onClick={handleUndo} disabled={busy} className="font-semibold text-indigo-300 disabled:opacity-50">Undo</button>
+          {undo.error && <button onClick={() => setUndo(null)} aria-label="Dismiss" className="text-gray-400">×</button>}
+        </div>
+      )}
+
       {/* Mobile FAB — above bottom nav */}
       {!editMode && (
         <button
-          onClick={() => setShowNewDeck(true)}
+          onClick={openNewDeck}
           className="sm:hidden fixed bottom-20 right-4 w-14 h-14 bg-indigo-500 text-white rounded-full shadow-lg flex items-center justify-center z-40 text-2xl font-light hover:bg-indigo-600 active:bg-indigo-700 transition-colors"
         >
           +

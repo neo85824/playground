@@ -143,6 +143,15 @@ class Library {
     return confirming(this.page, () => this.main.getByRole('button', { name: 'Delete', exact: true }).click());
   }
 
+  // Undo and failures --------------------------------------------------------------------------------
+
+  undoBar() { return this.page.getByTestId('undo'); }
+  undoDelete() { return this.undoBar().getByRole('button', { name: 'Undo' }).click(); }
+  problem() { return this.page.getByRole('alert'); }
+  retry() { return this.page.getByRole('button', { name: 'Retry' }).click(); }
+  selected(count) { return expect(this.main.locator('label', { hasText: count ? `${count} selected` : 'Select all' })).toBeVisible(); }
+  heading(name) { return expect(this.main.getByRole('heading', { level: 2, name })).toBeVisible(); }
+
   // Look ---------------------------------------------------------------------------------------------
 
   /** 'grid' or 'list'. Desktop only. */
