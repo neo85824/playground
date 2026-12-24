@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Components</title>
+<link rel="stylesheet" href="/shared/fonts.css">
+<link rel="stylesheet" href="/shared/ui.css">
+<script src="/shared/js/theme.js"></script>
+<style>
+.both { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.panel { background: var(--bg); color: var(--fg); border: 1px solid var(--line); min-width: 0; }
+.pad { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 8px; }
+.static { position: static; width: auto; max-width: none; }
+</style>
+</head>
+<body>
+<h1 class="sr">Components in both themes</h1>
+<main class="both">
+<div class="panel" data-theme="dark">
+<nav class="top" aria-label="Main (dark)"><a href="#" aria-current="page">Home</a><a href="#">Reminders</a><a href="#">Cards</a><span class="clock num">Thu 18:20</span><button class="theme" aria-label="Theme">◐</button></nav>
+<div class="pad">
+<p class="lab"><span>Next reminder in</span><span><b>12 days</b> in a row</span></p>
+<p class="big num">40<small>min</small></p>
+<p class="of">Stretch for two minutes</p>
+<p class="meta">19:00 · Every 2 hours · <span class="pri">High</span></p>
+<div class="days"><i style="height:40%"></i><i style="height:70%"></i><i style="height:55%"></i><i style="height:100%"></i><i style="height:35%"></i><i style="height:80%"></i><i style="height:60%"></i><i style="height:45%"></i><i style="height:90%"></i><i style="height:65%"></i><i style="height:30%"></i><i style="height:75%"></i><i style="height:50%"></i><i class="today"></i></div>
+<div class="daycap"><span>Last 14 days</span><span>Today</span></div>
+<div class="sec"><h2>Today</h2><span>Due</span></div>
+<div class="row"><span><span lang="ja">日本語の復習</span></span><span class="num">21:30</span></div>
+<div class="row"><span lang="zh-Hant">打電話給房東</span><span class="num">08:00</span></div>
+<p class="line alert"><span>Not delivered: Water bill</span><span class="num">17:00 ›</span></p>
+<div class="tabsel" role="tablist"><button role="tab" aria-selected="true">Upcoming</button><button role="tab" aria-selected="false">History</button></div>
+<div class="acts"><button>Send now</button><button>Edit</button><button disabled>Cancel</button></div>
+<div class="btns"><button class="btn">Button</button><button class="btn go">Main action</button><button class="btn bad">Delete</button><button class="btn" aria-pressed="true">Chosen</button><button class="btn plain">Plain</button></div>
+<div class="fields">
+<label><span class="label">Text field</span><input class="input" placeholder="drink water tomorrow 9am"></label>
+<label><span class="label">Long text</span><textarea class="input" rows="2">長い文章はここに書きます。</textarea></label>
+<label><span class="label">Choice</span><select class="input"><option>No folder</option></select></label>
+<label class="check"><input type="checkbox" checked> Skip duplicates</label>
+</div>
+<p class="alert">The answer was not saved. <button class="btn">Retry</button></p>
+<p class="done-note">Result saved.</p>
+<p class="warn">That time has passed.</p>
+<div class="state"><h2>All caught up!</h2><p>No cards are due today.</p></div>
+<div class="toast static"><span>Cancelled “Buy stamps”</span><button>Undo</button></div>
+<div class="sheet static"><div class="sheet-head"><h2>New deck</h2><button class="btn plain">Close</button></div><div class="sheet-foot"><button class="btn">Cancel</button><button class="btn go">Create</button></div></div>
+</div>
+<div class="bar"><button>+ New reminder</button><button class="go">Study 20 cards</button></div>
+</div>
+<div class="panel" data-theme="light">
+<nav class="top" aria-label="Main (light)"><a href="#" aria-current="page">Home</a><a href="#">Reminders</a><a href="#">Cards</a><span class="clock num">Thu 18:20</span><button class="theme" aria-label="Theme">◐</button></nav>
+<div class="pad">
+<p class="lab"><span>Next reminder in</span><span><b>12 days</b> in a row</span></p>
+<p class="big num">40<small>min</small></p>
+<p class="of">Stretch for two minutes</p>
+<p class="meta">19:00 · Every 2 hours · <span class="pri">High</span></p>
+<div class="days"><i style="height:40%"></i><i style="height:70%"></i><i style="height:55%"></i><i style="height:100%"></i><i style="height:35%"></i><i style="height:80%"></i><i style="height:60%"></i><i style="height:45%"></i><i style="height:90%"></i><i style="height:65%"></i><i style="height:30%"></i><i style="height:75%"></i><i style="height:50%"></i><i class="today"></i></div>
+<div class="daycap"><span>Last 14 days</span><span>Today</span></div>
+<div class="sec"><h2>Today</h2><span>Due</span></div>
+<div class="row"><span><span lang="ja">日本語の復習</span></span><span class="num">21:30</span></div>
+<div class="row"><span lang="zh-Hant">打電話給房東</span><span class="num">08:00</span></div>
+<p class="line alert"><span>Not delivered: Water bill</span><span class="num">17:00 ›</span></p>
+<div class="tabsel" role="tablist"><button role="tab" aria-selected="true">Upcoming</button><button role="tab" aria-selected="false">History</button></div>
+<div class="acts"><button>Send now</button><button>Edit</button><button disabled>Cancel</button></div>
+<div class="btns"><button class="btn">Button</button><button class="btn go">Main action</button><button class="btn bad">Delete</button><button class="btn" aria-pressed="true">Chosen</button><button class="btn plain">Plain</button></div>
+<div class="fields">
+<label><span class="label">Text field</span><input class="input" placeholder="drink water tomorrow 9am"></label>
+<label><span class="label">Long text</span><textarea class="input" rows="2">長い文章はここに書きます。</textarea></label>
+<label><span class="label">Choice</span><select class="input"><option>No folder</option></select></label>
+<label class="check"><input type="checkbox" checked> Skip duplicates</label>
+</div>
+<p class="alert">The answer was not saved. <button class="btn">Retry</button></p>
+<p class="done-note">Result saved.</p>
+<p class="warn">That time has passed.</p>
+<div class="state"><h2>All caught up!</h2><p>No cards are due today.</p></div>
+<div class="toast static"><span>Cancelled “Buy stamps”</span><button>Undo</button></div>
+<div class="sheet static"><div class="sheet-head"><h2>New deck</h2><button class="btn plain">Close</button></div><div class="sheet-foot"><button class="btn">Cancel</button><button class="btn go">Create</button></div></div>
+</div>
+<div class="bar"><button>+ New reminder</button><button class="go">Study 20 cards</button></div>
+</div></main>
+</body>
+</html>
