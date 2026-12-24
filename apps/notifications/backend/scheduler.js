@@ -5,6 +5,7 @@
 const cron = require('node-cron');
 const db = require('./db');
 const discord = require('./discord');
+const history = require('./history');
 
 const MINUTE = 60000;
 const RETRY_MINUTES = [1, 2, 5, 10, 20, 30, 60, 60, 60]; // after the 1st to 9th failure
@@ -29,6 +30,7 @@ const CLEAR = 'attempts = 0, last_error = NULL, retry_at = NULL, retry_for = NUL
 let task;
 let running = null; // the tick in progress
 let stopping = false;
+let lastTickAt = null;
 const unsaved = new Set(); // delivered, but the database could not be told
 const arrived = new Map(); // how many parts of a long message have arrived
 
@@ -120,19 +122,31 @@ async function sendDue() {
       // The list may be minutes old by now: skip what was cancelled or moved meanwhile, and send the current text.
       const row = db.prepare(`${ROW} AND next_fire_at = @next AND ${DUE}`).get({ id, next, now: stamp(Date.now()) });
       if (!row) continue;
-      if (!unsaved.has(nonceOf(row))) {
-        try {
-          await deliver(row);
-        } catch (err) {
-          console.error(`[Scheduler] Failed to send id=${id}:`, err.message);
-          failed.immediate(row, err);
-          // The whole channel is limited: the rows behind would only collect failures that are not theirs.
-          if (err.response?.status === 429) return;
-          continue;
-        }
-        console.log(`[Scheduler] Sent: "${row.message}" (id=${id})`);
+      if (unsaved.has(nonceOf(row))) {
+        record(row);
+        continue;
       }
-      record(row);
+      const entry = { kind: 'scheduled', scheduledFor: row.due_epoch };
+      try {
+        await deliver(row);
+      } catch (err) {
+        console.error(`[Scheduler] Failed to send id=${id}:`, err.message);
+        try {
+          failed.immediate(row, err);
+        } finally {
+          history.add(row, { ...entry, error: discord.describe(err) });
+        }
+        // The whole channel is limited: the rows behind would only collect failures that are not theirs.
+        if (err.response?.status === 429) return;
+        continue;
+      }
+      console.log(`[Scheduler] Sent: "${row.message}" (id=${id})`);
+      // The schedule first: it is what keeps this from being sent again.
+      try {
+        record(row);
+      } finally {
+        history.add(row, entry);
+      }
     } catch (err) {
       console.error(`[Scheduler] Could not handle id=${id}:`, err.message);
     }
@@ -142,6 +156,7 @@ async function sendDue() {
 /** One run of the job. A run that starts while the previous one is still sending does nothing. */
 function tick() {
   if (running || stopping) return Promise.resolve();
+  lastTickAt = stamp(Date.now());
   running = sendDue()
     .catch((err) => console.error('[Scheduler] Tick failed:', err.message))
     .finally(() => { running = null; });
@@ -155,15 +170,22 @@ function tick() {
 async function sendNow(id) {
   const row = find(id);
   if (!row) return false;
+  const entry = { kind: 'manual', scheduledFor: row.due ? row.due_epoch : null };
   try {
     await discord.send(row.title, row.message, { nonce: row.due ? nonceOf(row) : undefined });
   } catch (err) {
+    err.fromDiscord = true;
     // Trying by hand also starts the automatic tries again.
-    if (row.last_error) {
-      db.prepare(`UPDATE notifications SET ${CLEAR} WHERE id = ? AND next_fire_at = ?`).run(id, row.next_fire_at);
-      db.prepare('UPDATE notifications SET last_error = ? WHERE id = ? AND next_fire_at = ?')
-        .run(discord.describe(err), id, row.next_fire_at);
+    try {
+      if (row.last_error) {
+        db.prepare(`UPDATE notifications SET ${CLEAR} WHERE id = ? AND next_fire_at = ?`).run(id, row.next_fire_at);
+        db.prepare('UPDATE notifications SET last_error = ? WHERE id = ? AND next_fire_at = ?')
+          .run(discord.describe(err), id, row.next_fire_at);
+      }
+    } catch (dbErr) {
+      console.error(`[Scheduler] Could not save the failed try of id=${id}:`, dbErr.message);
     }
+    history.add(row, { ...entry, error: discord.describe(err) });
     throw err;
   }
   // It has arrived: a problem saving that is not a failure to send.
@@ -173,8 +195,32 @@ async function sendNow(id) {
   } catch (err) {
     console.error(`[Scheduler] Sent id=${id} but could not save that:`, err.message);
   }
+  history.add(row, entry);
   return true;
 }
+
+/**
+ * Makes a cancelled or sent reminder pending again, at scheduledAt if given. Returns the row, null for an
+ * unknown id, or false when its time has passed and only the user can say when instead. A repeating one takes
+ * its next turn. A reminder that is pending already is returned as it is.
+ */
+const restore = db.transaction((id, scheduledAt) => {
+  const row = find(id);
+  if (!row) return null;
+  if (row.status !== 'pending') {
+    let next = scheduledAt || row.next_fire_at;
+    if (!scheduledAt && !(row.due_epoch * 1000 > Date.now())) {
+      const step = repeatStep(row);
+      if (!step || row.due_epoch === null) return false;
+      next = following(row, step);
+    }
+    db.prepare(`UPDATE notifications SET status = 'pending', scheduled_at = COALESCE(?, scheduled_at),
+      next_fire_at = ?, ${CLEAR} WHERE id = ?`).run(scheduledAt || null, next, id);
+  }
+  return db.prepare('SELECT * FROM notifications WHERE id = ?').get(id);
+});
+
+const state = () => ({ running: Boolean(task) && !stopping, last_tick_at: lastTickAt });
 
 function start() {
   stopping = false;
@@ -190,4 +236,4 @@ function stop() {
   return running || Promise.resolve();
 }
 
-module.exports = { start, stop, tick, sendNow };
+module.exports = { start, stop, tick, sendNow, restore, state };

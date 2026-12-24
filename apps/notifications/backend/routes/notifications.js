@@ -1,17 +1,40 @@
 const express = require('express');
 const db = require('../db');
 const scheduler = require('../scheduler');
+const discord = require('../discord');
+const history = require('../history');
 const { parseReminder, sameTime } = require('../validate');
 
 const router = express.Router();
 
+const STATUSES = ['pending', 'sent', 'cancelled'];
+
 router.get('/', (req, res) => {
+  const status = req.query.status || null;
+  if (status !== null && !STATUSES.includes(status)) {
+    return res.status(400).json({ error: 'status must be pending, sent or cancelled' });
+  }
   const rows = db.prepare(`
-    SELECT * FROM notifications ORDER BY
+    SELECT * FROM notifications WHERE @status IS NULL OR status = @status ORDER BY
       CASE status WHEN 'pending' THEN 0 WHEN 'sent' THEN 1 ELSE 2 END,
       next_fire_at ASC
-  `).all();
+  `).all({ status });
   res.json(rows);
+});
+
+router.get('/history', (req, res) => {
+  const page = history.list(req.query);
+  if (page.error) return res.status(400).json({ error: page.error });
+  res.json(page);
+});
+
+router.get('/status', (req, res) => {
+  res.json({
+    now: new Date(Date.now()).toISOString(),
+    timezone: 'Asia/Taipei',
+    scheduler: scheduler.state(),
+    discord: { configured: discord.configured(), ...history.latest() },
+  });
 });
 
 router.post('/', (req, res) => {
@@ -60,12 +83,26 @@ router.delete('/:id', (req, res) => {
   res.json({ cancelled: req.params.id });
 });
 
-router.post('/:id/fire', async (req, res) => {
+router.post('/:id/restore', (req, res) => {
+  let scheduledAt = req.body?.scheduled_at || undefined;
+  if (scheduledAt !== undefined) {
+    const { values, error } = parseReminder({ scheduled_at: scheduledAt }, { partial: true });
+    if (error) return res.status(400).json({ error });
+    scheduledAt = values.scheduled_at;
+  }
+  const row = scheduler.restore.immediate(req.params.id, scheduledAt);
+  if (row === null) return res.status(404).json({ error: 'not found' });
+  if (row === false) return res.status(409).json({ error: 'Its time has passed. Choose a new time.', code: 'time_passed' });
+  res.json(row);
+});
+
+router.post('/:id/fire', async (req, res, next) => {
   try {
     if (!(await scheduler.sendNow(req.params.id))) return res.status(404).json({ error: 'not found' });
     res.json({ fired: true });
   } catch (err) {
-    res.status(502).json({ error: err.message });
+    if (!err.fromDiscord) return next(err); // our own problem, not Discord's
+    res.status(502).json({ error: discord.describe(err), code: discord.code(err) });
   }
 });
 

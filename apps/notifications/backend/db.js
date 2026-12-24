@@ -34,4 +34,29 @@ for (const column of ['attempts INTEGER DEFAULT 0', 'last_error TEXT', 'retry_at
   }
 }
 
+// What was sent, for the history screen (see history.js). Creating it also takes over the reminders an older
+// version had already sent: once only, so that entries removed as too old stay removed.
+db.transaction(() => {
+  if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'send_log'").get()) return;
+  db.exec(`
+    CREATE TABLE send_log (
+      id              INTEGER PRIMARY KEY AUTOINCREMENT,
+      notification_id INTEGER,
+      title           TEXT,
+      message         TEXT NOT NULL,
+      priority        INTEGER,
+      sent_at         DATETIME NOT NULL,
+      scheduled_for   DATETIME,
+      kind            TEXT NOT NULL,       -- scheduled|manual
+      ok              INTEGER NOT NULL,
+      error           TEXT
+    );
+    INSERT INTO send_log (notification_id, title, message, priority, sent_at, kind, ok)
+    SELECT id, title, message, priority, strftime('%Y-%m-%dT%H:%M:%SZ', last_sent_at), 'scheduled', 1
+    FROM notifications
+    WHERE status = 'sent' AND strftime('%Y-%m-%dT%H:%M:%SZ', last_sent_at) IS NOT NULL
+    ORDER BY datetime(last_sent_at), id;
+  `);
+}).immediate();
+
 module.exports = db;

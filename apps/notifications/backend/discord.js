@@ -71,6 +71,21 @@ async function send(title, message, { nonce, skip = 0 } = {}) {
   }
 }
 
+const timedOut = (err) => ['ECONNABORTED', 'ETIMEDOUT', 'ERR_CANCELED'].includes(err.code);
+
+/** A failed send as a word a program can act on. */
+function code(err) {
+  const status = err.response?.status;
+  const known = {
+    400: 'discord_rejected', 401: 'discord_bad_token', 403: 'discord_forbidden', 404: 'discord_no_channel',
+    429: 'discord_rate_limited',
+  };
+  if (status) return known[status] || (status >= 500 ? 'discord_unavailable' : 'discord_refused');
+  return timedOut(err) ? 'discord_timeout' : 'discord_unreachable';
+}
+
+const configured = () => Boolean(process.env.DISCORD_BOT_TOKEN && process.env.DISCORD_CHANNEL_ID);
+
 /** A failed send as a sentence for the user. */
 function describe(err) {
   const status = err.response?.status;
@@ -81,8 +96,8 @@ function describe(err) {
   if (status === 429) return 'Discord asked to slow down';
   if (status >= 500) return `Discord had a problem (error ${status})`;
   if (status) return `Discord refused the message (error ${status})`;
-  if (['ECONNABORTED', 'ETIMEDOUT', 'ERR_CANCELED'].includes(err.code)) return 'Discord did not answer in time';
+  if (timedOut(err)) return 'Discord did not answer in time';
   return 'Could not reach Discord';
 }
 
-module.exports = { send, describe, retryAfter };
+module.exports = { send, describe, code, configured, retryAfter };
