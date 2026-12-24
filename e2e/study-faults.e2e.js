@@ -439,3 +439,34 @@ test.describe('deck page', () => {
     await deck.expectScreen('Deck not found');
   });
 });
+
+test.describe('card mode', () => {
+  test('loading, failed, deck missing and no cards are different screens', async ({ page, api, cards }) => {
+    const deck = await api.addDeck();
+    const held = await hold(page, `**/api/decks/${deck.id}`);
+    await cards.open(deck.id);
+    await expect(cards.loading()).toBeVisible();
+    held.release();
+    await cards.expectScreen('No cards yet');
+    await page.route(`**/api/decks/${deck.id}`, (route) => route.abort());
+    await page.reload();
+    await cards.expectScreen('Could not load');
+    await page.unroute(`**/api/decks/${deck.id}`);
+    await cards.retryButton().click();
+    await cards.expectScreen('No cards yet');
+    await cards.open(999999);
+    await cards.expectScreen('Deck not found');
+  });
+
+  test('arrow keys with Alt or Ctrl are left to the browser', async ({ page, api, cards, onPhone }) => {
+    test.skip(onPhone, 'needs a keyboard');
+    const deck = await api.addDeck({ cards: FIVE.slice(0, 3) });
+    await cards.open(deck.id);
+    await cards.expectShown('一');
+    await page.keyboard.press('Control+ArrowRight');
+    await page.keyboard.press('Meta+ArrowRight');
+    await cards.expectShown('一');
+    await cards.nextWithKeyboard();
+    await cards.expectShown('二');
+  });
+});

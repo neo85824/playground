@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getDeck } from '../api';
 import FlipCard from '../components/Card/FlipCard';
 import ProgressBar from '../components/Shared/ProgressBar';
+import StudyStatus, { Notice } from '../components/Shared/StudyStatus';
+import { useLoad } from '../lib/useLoad';
 import { shuffleArray } from '../lib/shuffle';
 import { loadSession, saveSession } from '../lib/sessionStorage';
 
@@ -15,10 +17,10 @@ export default function CardMode() {
   const [shuffled, setShuffled] = useState(false);
   const [reversed, setReversed] = useState(false);
   const [order, setOrder] = useState([]);
-  const restored = useRef(false);
 
-  useEffect(() => {
-    getDeck(id).then((data) => {
+  const { status, retry } = useLoad(id, async () => {
+    const data = await getDeck(id);
+    return () => {
       setDeckName(data.name);
       setCards(data.cards);
 
@@ -37,22 +39,23 @@ export default function CardMode() {
         setReversed(!!session.reversed);
       } else {
         setOrder(data.cards.map((_, i) => i));
+        setIndex(0);
       }
-      restored.current = true;
-    });
-  }, [id]);
+    };
+  });
 
   useEffect(() => {
-    if (!restored.current || !order.length) return;
+    if (status !== 'ready' || !order.length) return;
     saveSession('card', id, {
       orderIds: order.map((i) => cards[i]?.id).filter((v) => v !== undefined),
       index,
       shuffled,
       reversed,
     });
-  }, [order, index, shuffled, reversed, cards, id]);
+  }, [status, order, index, shuffled, reversed, cards, id]);
 
   const handleKey = useCallback((e) => {
+    if (e.ctrlKey || e.altKey || e.metaKey) return; // Alt+Left is the browser's Back
     if (e.key === 'ArrowRight') setIndex((i) => Math.min(i + 1, order.length - 1));
     if (e.key === 'ArrowLeft') setIndex((i) => Math.max(i - 1, 0));
   }, [order.length]);
@@ -72,7 +75,14 @@ export default function CardMode() {
     setIndex(0);
   }
 
-  if (!cards.length) return <div className="flex items-center justify-center h-screen text-gray-400">Loading…</div>;
+  if (status !== 'ready') return <StudyStatus status={status} onRetry={retry} deckId={id} />;
+  if (!cards.length) {
+    return (
+      <Notice title="No cards yet" actions={[['Back to Deck', () => navigate(`/decks/${id}`)]]}>
+        Add some cards to this deck to look through them.
+      </Notice>
+    );
+  }
 
   const card = cards[order[index]];
 
