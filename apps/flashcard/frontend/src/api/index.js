@@ -20,6 +20,9 @@ export const getCards = (deckId) => api.get(`/decks/${deckId}/cards`).then(r => 
 export const addCard = (deckId, data) => api.post(`/decks/${deckId}/cards`, data).then(r => r.data);
 export const updateCard = (id, data) => api.put(`/cards/${id}`, data).then(r => r.data);
 export const deleteCard = (id) => api.delete(`/cards/${id}`).then(r => r.data);
+export const scheduleOf = ({ ease_factor, interval_days, repetitions, due_date }) =>
+  ({ ease_factor, interval_days, repetitions, due_date });
+
 /** What to tell the user about a request that failed. */
 export const reason = (e) => e.response?.data?.error
   || (e.response ? `The server answered with error ${e.response.status}.` : 'Could not reach the server.');
@@ -38,6 +41,9 @@ export const getDeckProgress = (deckId) => api.get(`/decks/${deckId}/progress`).
 export const saveLearnResult = (data) => api.post('/sessions/learn', data).then(r => r.data);
 export const saveQuizResult = (data) => api.post('/sessions/quiz', data).then(r => r.data);
 
-export const reviewCard = (id, quality) => api.post(`/cards/${id}/review`, { quality }).then(r => r.data);
+// `from` is the card as the page has it: the server grades only a card that is still like that.
+export const reviewCard = (card, quality) => api.post(`/cards/${card.id}/review`, { quality, from: scheduleOf(card) }).then(r => r.data);
+export const undoReview = (before, graded) =>
+  api.put(`/cards/${before.id}`, { ...scheduleOf(before), undo_review: true, graded }).then(r => r.data);
 export const getDueCards = (deckId) => api.get(`/decks/${deckId}/due`).then(r => r.data);
 export const exportDeckCSV = (deckId) => `/api/decks/${deckId}/export`;

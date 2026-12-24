@@ -19,7 +19,11 @@ export default function FlipCard({ word, translation, forceFlipped = false, onCl
       onClick={handleClick}
       role="button"
       tabIndex={0}
-      onKeyDown={(e) => e.key === ' ' && handleClick()}
+      onKeyDown={(e) => {
+        if ((e.key !== ' ' && e.key !== 'Enter') || e.ctrlKey || e.altKey || e.metaKey) return;
+        e.preventDefault(); // Space would scroll the page
+        if (!e.repeat) handleClick();
+      }}
       aria-label={flipped ? 'Back: ' + translation : 'Front: ' + word}
     >
       <div className={`flip-card-inner h-full ${flipped ? 'flipped' : ''}`}>

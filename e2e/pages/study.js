@@ -16,6 +16,14 @@ class Study {
   async current() { return (await this.flipCard.getAttribute('aria-label')).replace(/^(Front|Back): /, ''); }
   expectShown(text) { return expect.poll(() => this.current()).toBe(text); }
 
+  // When something is wrong: what is said, the way to try again, and the pages shown instead of the deck.
+  problem() { return this.page.getByRole('alert'); }
+  note() { return this.page.getByRole('status'); }
+  retryButton() { return this.page.getByRole('button', { name: 'Retry', exact: true }); }
+  expectScreen(heading) { return expect(this.page.getByRole('heading', { name: heading })).toBeVisible(); }
+  loading() { return this.page.getByText('Loading…'); }
+  focusCard() { return this.flipCard.focus(); }
+
   /** Turns the card over by clicking it. */
   flip() { return this.flipCard.click(); }
   flipWithKeyboard() { return this.page.keyboard.press('Space'); }
@@ -90,8 +98,10 @@ class ReviewStudy extends Study {
   constructor(page) { super(page, 'sr'); }
 
   /** Turns the card over if needed and grades it: Again, Hard, Good or Easy. */
+  gradeButton(grade) { return this.page.getByRole('button', { name: new RegExp(`\\d ?${grade}`) }); }
+
   async grade(grade) {
-    const button = this.page.getByRole('button', { name: new RegExp(`\\d ?${grade}`) });
+    const button = this.gradeButton(grade);
     await this.flipCard.waitFor();
     if (!(await button.isVisible())) await this.flip();
     await button.click();
@@ -109,7 +119,8 @@ class ReviewStudy extends Study {
     await expect(this.page.getByRole('heading', { name: 'All caught up!' })).toBeVisible();
   }
 
-  undo() { return this.page.getByRole('button', { name: /Undo/ }).click(); }
+  undoButton() { return this.page.getByRole('button', { name: /Undo/ }); }
+  undo() { return this.undoButton().click(); }
   restart() { return this.page.getByRole('button', { name: /Restart/ }).click(); }
 }
 

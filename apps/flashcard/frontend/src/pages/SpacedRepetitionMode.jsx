@@ -1,10 +1,13 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getDeck, getDueCards, reviewCard, updateCard } from '../api';
+import { getDeck, getDueCards, reviewCard, undoReview, reason } from '../api';
 import FlipCard from '../components/Card/FlipCard';
 import ProgressBar from '../components/Shared/ProgressBar';
+import StudyStatus, { Notice } from '../components/Shared/StudyStatus';
+import { useLoad } from '../lib/useLoad';
+import { notAShortcut } from '../lib/keys';
 import { shuffleArray } from '../lib/shuffle';
-import { loadSession, saveSession, clearSession } from '../lib/sessionStorage';
+import { loadSession, saveSession } from '../lib/sessionStorage';
 
 const GRADES = [
   { quality: 1, label: 'Again',  sub: 'Forgot',       cls: 'border-red-200 dark:border-red-800 text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20' },
@@ -13,54 +16,60 @@ const GRADES = [
   { quality: 5, label: 'Easy',   sub: 'Too easy',      cls: 'border-indigo-200 dark:border-indigo-800 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20' },
 ];
 
+const keepFocus = (e) => e.preventDefault();
+
+/**
+ * The queue and the graded cards of an interrupted session, or null to start with what is due. Cards that are
+ * no longer due are dropped: except those failed in this session, unless they have been passed since.
+ */
+function resume(session, cards, due) {
+  if (!session || session.done || !Array.isArray(session.queueIds) || !Array.isArray(session.reviewed)) return null;
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  const dueIds = new Set(due.map((c) => c.id));
+  const reviewed = session.reviewed.filter((r) => r && byId.has(r.id)).map((r) => ({ ...r }));
+  const failed = new Set(reviewed.filter((r) => r.quality < 3).map((r) => r.id));
+  const queue = session.queueIds
+    .filter((cardId) => dueIds.has(cardId) || (failed.has(cardId) && byId.get(cardId).repetitions === 0))
+    .map((cardId) => byId.get(cardId));
+  return queue.length ? { queue, reviewed, shuffled: !!session.shuffled, reversed: !!session.reversed } : null;
+}
+
 export default function SpacedRepetitionMode() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [deckName, setDeckName] = useState('');
   const [queue, setQueue] = useState([]);
-  const [reviewed, setReviewed] = useState([]);
+  const [reviewed, setReviewed] = useState([]); // each card as it was before its grade, and the grade
   const [revealed, setRevealed] = useState(false);
-  const [done, setDone] = useState(false);
-  const [total, setTotal] = useState(0);
-  const [lastNext, setLastNext] = useState(null);
   const [shuffled, setShuffled] = useState(false);
   const [reversed, setReversed] = useState(false);
-  const restored = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState(null); // { message, again() }
+  const [notice, setNotice] = useState('');
+  const working = useRef(false);
   const allCardsRef = useRef([]);
 
-  useEffect(() => {
-    Promise.all([getDeck(id), getDueCards(id)]).then(([deck, due]) => {
+  const { status, retry, setMissing } = useLoad(id, async () => {
+    const [deck, due] = await Promise.all([getDeck(id), getDueCards(id)]);
+    return () => {
       setDeckName(deck.name);
       allCardsRef.current = deck.cards;
+      const session = resume(loadSession('spaced-repetition', id), deck.cards, due);
+      setQueue(session ? session.queue : due);
+      setReviewed(session ? session.reviewed : []);
+      setShuffled(session ? session.shuffled : false);
+      setReversed(session ? session.reversed : false);
+      setRevealed(false);
+      setFailure(null);
+      setNotice('');
+    };
+  });
 
-      const session = loadSession('spaced-repetition', id);
-      const byId = new Map(deck.cards.map((c) => [c.id, c]));
-      const queueIds = session?.queueIds;
-      const reviewedEntries = session?.reviewed;
-      const canRestore = !session?.done
-        && Array.isArray(queueIds) && queueIds.length > 0
-        && queueIds.every((cardId) => byId.has(cardId))
-        && Array.isArray(reviewedEntries)
-        && reviewedEntries.every((r) => byId.has(r.id));
-
-      if (canRestore) {
-        // queue cards can safely use fresh data (not yet graded this session);
-        // reviewed cards must keep their stored pre-grade snapshot so Undo stays correct after a resume
-        setQueue(queueIds.map((cardId) => byId.get(cardId)));
-        setReviewed(reviewedEntries.map((r) => ({ ...r })));
-        setTotal(queueIds.length + reviewedEntries.length);
-        setShuffled(!!session.shuffled);
-        setReversed(!!session.reversed);
-      } else {
-        setQueue(due);
-        setTotal(due.length);
-      }
-      restored.current = true;
-    });
-  }, [id]);
+  const done = !queue.length && reviewed.length > 0;
+  const total = new Set([...queue, ...reviewed].map((c) => c.id)).size;
 
   useEffect(() => {
-    if (!restored.current) return;
+    if (status !== 'ready') return;
     saveSession('spaced-repetition', id, {
       queueIds: queue.map((c) => c.id),
       reviewed: reviewed.map((r) => ({
@@ -77,7 +86,7 @@ export default function SpacedRepetitionMode() {
       reversed,
       done,
     });
-  }, [queue, reviewed, shuffled, reversed, done, id]);
+  }, [status, queue, reviewed, shuffled, reversed, done, id]);
 
   function toggleShuffle() {
     setQueue((q) => {
@@ -93,72 +102,89 @@ export default function SpacedRepetitionMode() {
     setShuffled(!shuffled);
   }
 
-  const grade = useCallback(async (quality) => {
-    const card = queue[0];
-    const result = await reviewCard(card.id, quality);
-    setLastNext(result.nextReview);
-    setReviewed(r => [...r, { ...card, quality }]);
-    const remaining = queue.slice(1);
-    // For quality < 3 (fail), requeue at end so user sees it again this session
-    if (quality < 3) remaining.push(card);
-    setRevealed(false);
-    if (remaining.length === 0) {
-      setDone(true);
-      clearSession('spaced-repetition', id);
-    } else {
-      setQueue(remaining);
+  /** Runs one change at a time: a second tap or key press while one is being saved does nothing. */
+  async function oneAtATime(change) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setFailure(null);
+    try {
+      await change();
+    } finally {
+      working.current = false;
+      setBusy(false);
     }
-  }, [queue, id]);
+  }
 
-  // Reverts one graded card back to its pre-grade SM-2 state (server + local queue/reviewed arrays).
+  /** After a 404: the card is gone, and maybe the whole deck. */
+  const deckIsGone = () => getDeck(id).then(() => false, (e) => e.response?.status === 404);
+
+  function grade(quality) {
+    oneAtATime(async () => {
+      const card = queue[0];
+      setNotice('');
+      let graded;
+      try {
+        graded = await reviewCard(card, quality);
+      } catch (e) {
+        const code = e.response?.status;
+        if (code === 404 && await deckIsGone()) return setMissing();
+        if (code !== 404 && code !== 409) {
+          return setFailure({ message: `Your answer was not saved. ${reason(e)}`, again: () => grade(quality) });
+        }
+        setNotice(code === 404 ? 'That card has been deleted.' : 'That card was reviewed somewhere else, so it was left as it is.');
+        setRevealed(false);
+        setQueue((q) => q.slice(1));
+        return;
+      }
+      setReviewed((r) => [...r, { ...card, quality }]);
+      // A failed card (quality < 3) comes round again, as it now is.
+      setQueue((q) => (quality < 3 ? [...q.slice(1), graded] : q.slice(1)));
+      setRevealed(false);
+    });
+  }
+
+  /** Takes the last grade back, on the server first. Returns the queue and history as they then are. */
   async function undoOne(currentQueue, currentReviewed) {
     const last = currentReviewed[currentReviewed.length - 1];
-    const priorState = {
-      id: last.id,
-      word: last.word,
-      translation: last.translation,
-      ease_factor: last.ease_factor,
-      interval_days: last.interval_days,
-      repetitions: last.repetitions,
-      due_date: last.due_date,
-    };
-    await updateCard(last.id, {
-      ease_factor: priorState.ease_factor,
-      interval_days: priorState.interval_days,
-      repetitions: priorState.repetitions,
-      due_date: priorState.due_date,
-    });
-    return {
-      queue: [priorState, ...currentQueue.filter((c) => c.id !== last.id)],
-      reviewed: currentReviewed.slice(0, -1),
-    };
-  }
-
-  async function goBack() {
-    if (reviewed.length === 0) return;
-    const { queue: newQueue, reviewed: newReviewed } = await undoOne(queue, reviewed);
-    setQueue(newQueue);
-    setReviewed(newReviewed);
-    setRevealed(false);
-    setDone(false);
-  }
-
-  async function restartSession() {
-    if (reviewed.length === 0) return;
-    let q = queue;
-    let r = reviewed;
-    while (r.length > 0) {
-      ({ queue: q, reviewed: r } = await undoOne(q, r));
+    const others = currentQueue.filter((c) => c.id !== last.id);
+    const history = currentReviewed.slice(0, -1);
+    try {
+      const restored = await undoReview(last, last.quality);
+      return { queue: [restored, ...others], reviewed: history };
+    } catch (e) {
+      const code = e.response?.status;
+      if (code !== 404 && code !== 409) throw e;
+      // Deleted or reviewed again since: what is there now stays.
+      return { queue: others, reviewed: history, refused: code === 409 ? 'A later review of that card was kept.' : 'That card has been deleted.' };
     }
-    setQueue(q);
-    setReviewed(r);
-    setRevealed(false);
-    setDone(false);
   }
+
+  function undo(all) {
+    oneAtATime(async () => {
+      let state = { queue, reviewed };
+      setNotice('');
+      try {
+        do {
+          state = await undoOne(state.queue, state.reviewed);
+          if (state.refused) setNotice(state.refused);
+          setQueue(state.queue);
+          setReviewed(state.reviewed);
+          setRevealed(false);
+        } while (all && state.reviewed.length);
+      } catch (e) {
+        setFailure({ message: `Undo did not finish. ${reason(e)}`, again: () => undo(all) });
+      }
+    });
+  }
+
+  const goBack = () => { if (reviewed.length) undo(false); };
+  const restartSession = () => { if (reviewed.length) undo(true); };
 
   useEffect(() => {
     function onKey(e) {
-      if (e.key === ' ') { e.preventDefault(); setRevealed(r => !r); }
+      if (status !== 'ready' || !queue.length || notAShortcut(e)) return;
+      if (e.key === ' ') { e.preventDefault(); setRevealed((r) => !r); }
       if (revealed) {
         if (e.key === '1') grade(1);
         if (e.key === '2') grade(3);
@@ -168,21 +194,30 @@ export default function SpacedRepetitionMode() {
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [revealed, grade]);
+  });
 
-  if (!queue.length && !done && total === 0) {
+  if (status !== 'ready') return <StudyStatus status={status} onRetry={retry} deckId={id} />;
+
+  const messages = (
+    <>
+      {notice && <p role="status" className="text-center text-sm text-orange-600 dark:text-orange-400 mt-3">{notice}</p>}
+      {failure && (
+        <p role="alert" className="text-center text-sm text-red-500 mt-3">
+          {failure.message}{' '}
+          <button onClick={failure.again} disabled={busy} className="underline">Retry</button>
+        </p>
+      )}
+    </>
+  );
+
+  if (!queue.length && !done) {
     return (
-      <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col items-center justify-center px-4">
-        <div className="bg-white dark:bg-gray-800 rounded-3xl shadow-lg p-10 text-center max-w-sm w-full">
-          <h2 className="text-2xl font-bold text-gray-800 dark:text-gray-100 mb-2">All caught up!</h2>
-          <p className="text-gray-400 dark:text-gray-500 text-sm mb-6">No cards due for review today. Come back tomorrow!</p>
-          <button onClick={() => navigate(`/decks/${id}`)} className="w-full py-2.5 rounded-xl bg-indigo-500 text-white hover:bg-indigo-600 text-sm font-medium">Back to Deck</button>
-        </div>
-      </div>
+      <Notice title="All caught up!" actions={[['Back to Deck', () => navigate(`/decks/${id}`)]]}>
+        No cards due for review today. Come back tomorrow!
+        {notice && <span className="block mt-2 text-orange-600">{notice}</span>}
+      </Notice>
     );
   }
-
-  if (!queue.length && !done) return <div className="flex items-center justify-center h-screen text-gray-400">Loading…</div>;
 
   if (done) {
     const passed = reviewed.filter(r => r.quality >= 3).length;
@@ -194,9 +229,10 @@ export default function SpacedRepetitionMode() {
             <strong className="text-emerald-600">{passed}</strong> / {total} cards passed
           </p>
           <p className="text-xs text-gray-400 dark:text-gray-500">Cards are scheduled for future review based on your ratings.</p>
+          {messages}
           <div className="flex gap-3 mt-6">
             <button onClick={() => navigate(`/decks/${id}`)} className="flex-1 py-2.5 rounded-xl border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 text-sm">Back to Deck</button>
-            <button onClick={goBack} className="flex-1 py-2.5 rounded-xl bg-indigo-500 text-white hover:bg-indigo-600 text-sm font-medium">↩ Undo Last</button>
+            <button onClick={goBack} disabled={busy} className="flex-1 py-2.5 rounded-xl bg-indigo-500 text-white hover:bg-indigo-600 text-sm font-medium disabled:opacity-50">↩ Undo Last</button>
           </div>
         </div>
       </div>
@@ -215,20 +251,23 @@ export default function SpacedRepetitionMode() {
           <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-3 ml-auto sm:ml-0">
             <span className="text-sm text-gray-400 dark:text-gray-500">{progress}/{total} done</span>
             <button
+              onMouseDown={keepFocus}
               onClick={goBack}
-              disabled={reviewed.length === 0}
+              disabled={busy || reviewed.length === 0}
               className="text-sm px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             >
               ↩ Undo
             </button>
             <button
+              onMouseDown={keepFocus}
               onClick={restartSession}
-              disabled={reviewed.length === 0}
+              disabled={busy || reviewed.length === 0}
               className="text-sm px-3 py-1 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             >
               ↺ Restart
             </button>
             <button
+              onMouseDown={keepFocus}
               onClick={() => setReversed((r) => !r)}
               className={`text-sm px-3 py-1 rounded-lg border transition-colors ${
                 reversed
@@ -239,6 +278,7 @@ export default function SpacedRepetitionMode() {
               {reversed ? 'B→A' : 'A→B'}
             </button>
             <button
+              onMouseDown={keepFocus}
               onClick={toggleShuffle}
               className={`text-sm px-3 py-1 rounded-lg border transition-colors ${
                 shuffled
@@ -274,8 +314,8 @@ export default function SpacedRepetitionMode() {
           <>
             <div className="grid grid-cols-4 gap-2 mt-6">
               {GRADES.map(({ quality, label, sub, cls }, i) => (
-                <button key={quality} onClick={() => grade(quality)}
-                  className={`py-3 rounded-2xl border-2 font-medium text-sm transition-colors ${cls}`}>
+                <button key={quality} onClick={() => grade(quality)} disabled={busy}
+                  className={`disabled:opacity-50 py-3 rounded-2xl border-2 font-medium text-sm transition-colors ${cls}`}>
                   <span className="text-xs block text-gray-300 dark:text-gray-600">{i + 1}</span>
                   {label}
                   <span className="block text-xs opacity-60">{sub}</span>
@@ -287,6 +327,7 @@ export default function SpacedRepetitionMode() {
         ) : (
           <p className="text-center text-sm text-gray-400 dark:text-gray-500 mt-6">Click or press Space to reveal</p>
         )}
+        {messages}
       </div>
     </div>
   );
