@@ -209,10 +209,10 @@ export default function SpacedRepetitionMode() {
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col items-center py-10 px-4">
       <div className="w-full max-w-2xl">
-        <div className="flex items-center justify-between mb-6">
+        <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-0 mb-6">
           <button onClick={() => navigate(`/decks/${id}`)} className="text-sm text-indigo-500 hover:underline">← Back</button>
           <h2 className="font-semibold text-gray-700 dark:text-gray-200">{deckName} — Spaced Rep</h2>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-3 ml-auto sm:ml-0">
             <span className="text-sm text-gray-400 dark:text-gray-500">{progress}/{total} done</span>
             <button
               onClick={goBack}

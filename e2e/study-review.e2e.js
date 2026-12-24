@@ -1,6 +1,6 @@
 // Spaced repetition: due cards are graded, and the grade decides when they come back.
 const { test, expect } = require('./pages/fixtures');
-const { dateFromNow } = require('./pages/api');
+const { dateFromNow, unique } = require('./pages/api');
 
 /** What each grade makes of a card that was never reviewed (SM-2 with quality 1, 3, 4 and 5). */
 const FIRST_REVIEW = {
@@ -196,4 +196,14 @@ test('shuffling keeps the current card and every other one', async ({ api, revie
   for (let i = 0; i < words.length; i++) { seen.push(await review.current()); await review.grade('Good'); }
   expect(seen[0]).toBe(current);
   expect([...seen].sort()).toEqual([...words].sort());
+});
+
+test('every button above the card stays on the screen', async ({ page, api, review, viewport }) => {
+  const deck = await api.addDeck({ name: unique('駅の日本語とコンビニ会話の復習'), cards: [['一', 'one'], ['二', 'two']] });
+  await review.open(deck.id);
+  await review.expectShown('一');
+  for (const name of [/Back/, /Undo/, /Restart/, /^A→B$/, /^Shuffle/]) {
+    await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
 });
