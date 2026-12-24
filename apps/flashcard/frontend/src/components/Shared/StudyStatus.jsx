@@ -25,7 +25,7 @@ export function Notice({ title, children, actions }) {
   );
 }
 
-/** What a study page shows until it has its deck: see useLoad(). */
+/** What a page of one deck shows until it has the deck: see useLoad(). Without deckId it goes back to the list. */
 export default function StudyStatus({ status, onRetry, deckId }) {
   const navigate = useNavigate();
   if (status === 'missing') {
@@ -33,7 +33,7 @@ export default function StudyStatus({ status, onRetry, deckId }) {
   }
   if (status === 'failed') {
     return (
-      <Notice title="Could not load" actions={[['Back to Deck', () => navigate(`/decks/${deckId}`)], ['Retry', onRetry]]}>
+      <Notice title="Could not load" actions={[[deckId ? 'Back to Deck' : 'Back to Decks', () => navigate(deckId ? `/decks/${deckId}` : '/')], ['Retry', onRetry]]}>
         The deck could not be loaded. Check the connection and try again.
       </Notice>
     );

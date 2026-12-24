@@ -1,6 +1,8 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getDeck, updateDeck, addCard, updateCard, deleteCard, exportDeckCSV } from '../api';
+import { getDeck, updateDeck, addCard, updateCard, deleteCard, deleteCards, exportDeckCSV, reason } from '../api';
+import StudyStatus from '../components/Shared/StudyStatus';
+import { useLoad } from '../lib/useLoad';
 import CSVImportModal from '../components/Deck/CSVImportModal';
 import ImportPreview, { ImportButtons, useImport } from '../components/Deck/ImportPreview';
 
@@ -53,24 +55,54 @@ export default function DeckView() {
   const [editingDeckInfo, setEditingDeckInfo] = useState(false);
   const [editDeckName, setEditDeckName] = useState('');
   const [editDeckDescription, setEditDeckDescription] = useState('');
-  const [savingDeckInfo, setSavingDeckInfo] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const working = useRef(false);
 
-  useEffect(() => { load(); }, [id]);
+  const show = (data) => { setDeck(data); setCards(data.cards); };
+  const { status, retry, setMissing } = useLoad(id, async () => {
+    const data = await getDeck(id);
+    return () => show(data);
+  });
+  // Selecting never reaches a card that the search hides.
+  useEffect(() => { setSelectedCards(new Set()); }, [search, id]);
 
   async function load() {
-    const data = await getDeck(id);
-    setDeck(data);
-    setCards(data.cards);
+    try {
+      show(await getDeck(id));
+    } catch (e) {
+      if (e.response?.status === 404) setMissing();
+      else setProblem(`The list could not be updated. ${reason(e)}`);
+    }
   }
 
-  async function handleAddCard(e) {
+  /** Saves one change at a time. `failed` starts the sentence shown when it does not work. */
+  async function save(failed, change) {
+    if (working.current) return;
+    working.current = true;
+    setBusy(true);
+    setProblem('');
+    try {
+      await change();
+      await load();
+    } catch (e) {
+      setProblem(`${failed} ${reason(e)}`);
+      if (e.response?.status === 404) await load(); // the card or the whole deck is gone
+    } finally {
+      working.current = false;
+      setBusy(false);
+    }
+  }
+
+  function handleAddCard(e) {
     e.preventDefault();
     if (!newWord.trim() || !newTranslation.trim()) return;
-    await addCard(id, { word: newWord.trim(), translation: newTranslation.trim() });
-    setNewWord('');
-    setNewTranslation('');
-    setAddingCard(false);
-    load();
+    save('The card was not added.', async () => {
+      await addCard(id, { word: newWord.trim(), translation: newTranslation.trim() });
+      setNewWord('');
+      setNewTranslation('');
+      setAddingCard(false);
+    });
   }
 
   function startEditDeckInfo() {
@@ -79,25 +111,25 @@ export default function DeckView() {
     setEditingDeckInfo(true);
   }
 
-  async function handleSaveDeckInfo() {
+  function handleSaveDeckInfo() {
     if (!editDeckName.trim()) return;
-    setSavingDeckInfo(true);
-    await updateDeck(id, { name: editDeckName.trim(), description: editDeckDescription.trim() || null });
-    setSavingDeckInfo(false);
-    setEditingDeckInfo(false);
-    load();
+    save('The deck was not saved.', async () => {
+      await updateDeck(id, { name: editDeckName.trim(), description: editDeckDescription.trim() || null });
+      setEditingDeckInfo(false);
+    });
   }
 
-  async function handleSaveEdit(cardId) {
-    await updateCard(cardId, { word: editWord, translation: editTranslation });
-    setEditCardId(null);
-    load();
+  function handleSaveEdit(cardId) {
+    if (!editWord.trim() || !editTranslation.trim()) return;
+    save('The card was not saved.', async () => {
+      await updateCard(cardId, { word: editWord.trim(), translation: editTranslation.trim() });
+      setEditCardId(null);
+    });
   }
 
-  async function handleDelete(cardId) {
+  function handleDelete(cardId) {
     if (!confirm('Delete this card?')) return;
-    await deleteCard(cardId);
-    load();
+    save('The card was not deleted.', () => deleteCard(cardId));
   }
 
   function handleExport() {
@@ -130,11 +162,12 @@ export default function DeckView() {
     }
   }
 
-  async function handleBulkDelete() {
+  function handleBulkDelete() {
     if (!confirm(`Delete ${selectedCards.size} card(s)?`)) return;
-    await Promise.all([...selectedCards].map(cid => deleteCard(cid)));
-    exitBulkMode();
-    load();
+    save('The cards were not deleted.', async () => {
+      await deleteCards([...selectedCards]); // all of them or none
+      exitBulkMode();
+    });
   }
 
   const filtered = search.trim()
@@ -144,13 +177,19 @@ export default function DeckView() {
       )
     : cards;
 
-  if (!deck) return <div className="flex items-center justify-center h-screen text-gray-400">Loading…</div>;
+  if (status !== 'ready' || !deck) return <StudyStatus status={status} onRetry={retry} />;
 
   const allSelected = filtered.length > 0 && selectedCards.size === filtered.length;
 
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 p-4 sm:p-6">
       <div className="max-w-4xl mx-auto">
+        {problem && (
+          <p role="alert" className="fixed left-4 right-4 bottom-4 sm:left-auto sm:w-96 z-40 rounded-2xl bg-red-600 text-white text-sm px-4 py-3 shadow-xl">
+            {problem}
+          </p>
+        )}
+
         {/* Header */}
         <div className="mb-6">
           <button onClick={() => navigate('/')} className="text-sm text-indigo-500 hover:underline mb-2 inline-block">← Back</button>
@@ -173,10 +212,10 @@ export default function DeckView() {
               <div className="flex gap-2">
                 <button
                   onClick={handleSaveDeckInfo}
-                  disabled={!editDeckName.trim() || savingDeckInfo}
+                  disabled={!editDeckName.trim() || busy}
                   className="px-3 py-1.5 rounded-lg bg-indigo-500 text-white text-sm font-medium hover:bg-indigo-600 disabled:opacity-50"
                 >
-                  {savingDeckInfo ? 'Saving…' : 'Save'}
+                  {busy ? 'Saving…' : 'Save'}
                 </button>
                 <button
                   onClick={() => setEditingDeckInfo(false)}
@@ -236,7 +275,8 @@ export default function DeckView() {
               {selectedCards.size > 0 && (
                 <button
                   onClick={handleBulkDelete}
-                  className="px-3 py-1.5 text-sm bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors"
+                  disabled={busy}
+                  className="disabled:opacity-50 px-3 py-1.5 text-sm bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors"
                 >
                   Delete
                 </button>
@@ -278,7 +318,7 @@ export default function DeckView() {
             <form onSubmit={handleAddCard} className="flex flex-wrap items-center gap-3 px-5 py-3 bg-indigo-50 dark:bg-indigo-900/20 border-b border-indigo-100 dark:border-indigo-800">
               <input autoFocus value={newWord} onChange={e => setNewWord(e.target.value)} placeholder="Word" className="flex-1 min-w-24 border border-indigo-200 dark:border-indigo-700 dark:bg-gray-700 dark:text-gray-100 rounded-lg px-3 py-2 text-sm outline-none focus:border-indigo-400" />
               <input value={newTranslation} onChange={e => setNewTranslation(e.target.value)} placeholder="Translation" className="flex-1 min-w-24 border border-indigo-200 dark:border-indigo-700 dark:bg-gray-700 dark:text-gray-100 rounded-lg px-3 py-2 text-sm outline-none focus:border-indigo-400" />
-              <button type="submit" className="px-3 py-2 bg-indigo-500 text-white rounded-lg text-sm hover:bg-indigo-600">Save</button>
+              <button type="submit" disabled={busy || !newWord.trim() || !newTranslation.trim()} className="px-3 py-2 bg-indigo-500 text-white rounded-lg text-sm hover:bg-indigo-600 disabled:opacity-50">{busy ? 'Saving…' : 'Save'}</button>
               <button type="button" onClick={() => setAddingCard(false)} className="px-3 py-2 border border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400 rounded-lg text-sm hover:bg-gray-50 dark:hover:bg-gray-700">Cancel</button>
             </form>
           )}
@@ -309,7 +349,7 @@ export default function DeckView() {
                     <>
                       <input autoFocus value={editWord} onChange={e => setEditWord(e.target.value)} className="flex-1 border border-indigo-200 dark:border-indigo-700 dark:bg-gray-700 dark:text-gray-100 rounded px-2 py-1.5 text-sm outline-none" />
                       <input value={editTranslation} onChange={e => setEditTranslation(e.target.value)} className="flex-1 border border-indigo-200 dark:border-indigo-700 dark:bg-gray-700 dark:text-gray-100 rounded px-2 py-1.5 text-sm outline-none" />
-                      <button onClick={() => handleSaveEdit(card.id)} className="text-xs text-indigo-500 hover:text-indigo-700 font-medium px-1">Save</button>
+                      <button onClick={() => handleSaveEdit(card.id)} disabled={busy || !editWord.trim() || !editTranslation.trim()} className="text-xs text-indigo-500 hover:text-indigo-700 font-medium px-1 disabled:opacity-40">{busy ? 'Saving…' : 'Save'}</button>
                       <button onClick={() => setEditCardId(null)} className="text-xs text-gray-400 hover:text-gray-600 px-1">Cancel</button>
                     </>
                   ) : (
@@ -319,7 +359,7 @@ export default function DeckView() {
                       {!bulkMode && (
                         <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
                           <button onClick={() => { setEditCardId(card.id); setEditWord(card.word); setEditTranslation(card.translation); }} className="text-xs text-gray-400 hover:text-indigo-500 py-1">Edit</button>
-                          <button onClick={() => handleDelete(card.id)} className="text-xs text-gray-400 hover:text-red-500 py-1">Delete</button>
+                          <button onClick={() => handleDelete(card.id)} disabled={busy} className="text-xs text-gray-400 hover:text-red-500 py-1">Delete</button>
                         </div>
                       )}
                     </>

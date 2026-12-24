@@ -60,9 +60,28 @@ class Deck {
     await expect(this.page.getByPlaceholder('Word', { exact: true })).toBeHidden();
   }
 
-  async startEditCard(word, [newWord, newTranslation]) {
+  saveButton() { return this.page.getByRole('button', { name: /^(Save|Saving…)$/ }); }
+  problem() { return this.page.getByRole('alert'); }
+  retry() { return this.page.getByRole('button', { name: 'Retry', exact: true }).click(); }
+  expectScreen(heading) { return expect(this.page.getByRole('heading', { name: heading })).toBeVisible(); }
+  visit(id) { return this.page.goto(`/flashcard/decks/${id}`); }
+  expectSelected(count) { return expect(this.page.locator('label', { hasText: count ? `${count} selected` : 'Select all' })).toBeVisible(); }
+  selectAll() { return this.page.locator('label', { hasText: 'Select all' }).click(); }
+
+  async startAddCard(word, translation) {
+    await this.toolbar.getByRole('button', { name: '+ Add Card' }).click();
+    await this.page.getByPlaceholder('Word', { exact: true }).fill(word);
+    await this.page.getByPlaceholder('Translation', { exact: true }).fill(translation);
+  }
+
+  async startEditCard(word, pair) {
     await this.row(word).hover();
     await this.row(word).getByRole('button', { name: 'Edit' }).click();
+    await this.startEditCardFields(pair);
+  }
+
+  /** Types into the card that is being edited. */
+  async startEditCardFields([newWord, newTranslation]) {
     const fields = this.rows.locator('input');
     await fields.nth(0).fill(newWord);
     await fields.nth(1).fill(newTranslation);

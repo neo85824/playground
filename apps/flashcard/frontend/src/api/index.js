@@ -25,6 +25,8 @@ export const deleteCard = (id) => api.delete(`/cards/${id}`).then(r => r.data);
 export const scheduleOf = ({ ease_factor, interval_days, repetitions, due_date }) =>
   ({ ease_factor, interval_days, repetitions, due_date });
 
+export const deleteCards = (ids) => api.post('/cards/bulk-delete', { ids }).then(r => r.data);
+
 /** What to tell the user about a request that failed. */
 export const reason = (e) => e.response?.data?.error
   || (e.response ? `The server answered with error ${e.response.status}.` : 'Could not reach the server.');

@@ -376,3 +376,66 @@ test.describe('learn mode', () => {
     await learn.expectScreen('Deck not found');
   });
 });
+
+test.describe('deck page', () => {
+  const CARD_URL = '**/api/cards/*';
+
+  test('a card cannot be saved blank', async ({ page, api, deck }) => {
+    const { id } = await api.addDeck({ cards: FIVE.slice(0, 2) });
+    await deck.open(id);
+    const sent = [];
+    page.on('request', (request) => { if (request.method() === 'PUT') sent.push(request.url()); });
+    await deck.startEditCard('一', ['   ', 'one']);
+    await expect(deck.saveButton()).toBeDisabled();
+    await deck.startEditCardFields(['一', '']);
+    await expect(deck.saveButton()).toBeDisabled();
+    expect(sent).toEqual([]);
+    expect(await api.pairs(id)).toEqual(FIVE.slice(0, 2));
+  });
+
+  test('saving a new or edited card twice sends it once, and a failure keeps what was typed', async ({ page, api, deck }) => {
+    const { id } = await api.addDeck({ cards: FIVE.slice(0, 1) });
+    await deck.open(id);
+    const held = await hold(page, `**/api/decks/${id}/cards`);
+    await deck.startAddCard('二', 'two');
+    await deck.saveButton().dblclick();
+    await expect(deck.saveButton()).toBeDisabled();
+    held.release();
+    await deck.expectWords(['一', '二']);
+    expect(held.count).toBe(1);
+
+    await page.route(CARD_URL, (route) => route.fulfill({ status: 500, json: { error: 'database is locked' } }));
+    await deck.startEditCard('一', ['一番', 'first']);
+    await deck.saveButton().click();
+    await expect(deck.problem()).toContainText('The card was not saved. database is locked');
+    await expect(deck.rows.locator('input').first()).toHaveValue('一番');
+    await page.unroute(CARD_URL);
+    await deck.saveButton().click();
+    await deck.expectWords(['一番', '二']);
+    await expect(deck.problem()).toBeHidden();
+  });
+
+  test('searching clears the selection, so that no hidden card is deleted', async ({ api, deck }) => {
+    const { id } = await api.addDeck({ cards: FIVE.slice(0, 3) });
+    await deck.open(id);
+    await deck.selectCards(['一', '二']);
+    await deck.search('三');
+    await deck.expectSelected(0);
+    await deck.selectAll();
+    await deck.deleteSelected();
+    await deck.search('');
+    await deck.expectWords(['一', '二']);
+  });
+
+  test('loading, failed and missing are different screens', async ({ page, api, deck }) => {
+    const { id, name } = await api.addDeck();
+    await page.route(`**/api/decks/${id}`, (route) => route.abort());
+    await deck.visit(id);
+    await deck.expectScreen('Could not load');
+    await page.unroute(`**/api/decks/${id}`);
+    await deck.retry();
+    await deck.expectName(name);
+    await deck.visit(999999);
+    await deck.expectScreen('Deck not found');
+  });
+});
