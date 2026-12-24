@@ -88,11 +88,11 @@ test.each([
   expectError(res, res.status);
 });
 
-test('decks in one folder made within the same second are newest first too', async () => {
+test('decks in one folder made within the same second are in the order they were made too', async () => {
   const folder = await newFolder();
   const [a, b] = [await newDeck({ folder_id: folder.id }), await newDeck({ folder_id: folder.id })];
   db.prepare("UPDATE decks SET created_at = '2026-01-01 00:00:00'").run();
-  expect((await api.get(`/api/decks?folder_id=${folder.id}`)).body.map((d) => d.id)).toEqual([b.id, a.id]);
+  expect((await api.get(`/api/decks?folder_id=${folder.id}`)).body.map((d) => d.id)).toEqual([a.id, b.id]);
 });
 
 test('asking for two folders at once is a 400', async () => {

@@ -31,7 +31,7 @@ function decksWithCounts(where, params = {}) {
     FROM decks d
     LEFT JOIN cards c ON c.deck_id = d.id
     ${where}
-    GROUP BY d.id ORDER BY d.created_at DESC, d.id DESC
+    GROUP BY d.id ORDER BY d.created_at DESC, d.id
   `).all({ ...params, today: today() });
 }
 

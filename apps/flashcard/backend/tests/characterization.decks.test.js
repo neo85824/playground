@@ -262,11 +262,11 @@ describe('used to be defects', () => {
     expectError(await api.post('/api/folders').send({ name: ['a'] }), 400);
   });
 
-  // created_at has one-second resolution; ties should still put the newest row first.
-  test('decks created within the same second are listed newest first', async () => {
+  // created_at has one-second resolution. Ties keep the order the app always had: the starter decks are one.
+  test('decks created within the same second are listed in the order they were made', async () => {
     const [first, second] = [await newDeck(), await newDeck()];
     createdAt('decks', first.id, '2026-01-01 00:00:00');
     createdAt('decks', second.id, '2026-01-01 00:00:00');
-    expect(ids((await api.get('/api/decks')).body)).toEqual([second.id, first.id]);
+    expect(ids((await api.get('/api/decks')).body)).toEqual([first.id, second.id]);
   });
 });

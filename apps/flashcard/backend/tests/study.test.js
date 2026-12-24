@@ -32,7 +32,7 @@ describe('decks', () => {
     const counts = { card_count: 5, due_count: 2, new_count: 1, next_due_date: '2027-03-12', last_studied_at: null };
     const nothing = { card_count: 0, due_count: 0, new_count: 0, next_due_date: null, last_studied_at: null };
     expect((await api.get(`/api/decks/${deck.id}`)).body).toMatchObject(counts);
-    expect((await api.get('/api/decks')).body).toMatchObject([{ id: empty.id, ...nothing }, { id: deck.id, ...counts }]);
+    expect((await api.get('/api/decks')).body).toMatchObject([{ id: deck.id, ...counts }, { id: empty.id, ...nothing }]);
   });
 
   test.each([
