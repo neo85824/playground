@@ -1,13 +1,19 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getDeck, saveQuizResult } from '../api';
+import { getDeck, saveQuizResult, reason } from '../api';
 import ProgressBar from '../components/Shared/ProgressBar';
+import StudyStatus, { Notice } from '../components/Shared/StudyStatus';
+import { useLoad } from '../lib/useLoad';
 import { shuffleArray } from '../lib/shuffle';
 import { checkAnswer } from '../lib/checkAnswer';
 import { loadSession, saveSession, clearSession } from '../lib/sessionStorage';
 
-function getChoices(cards, correctCard) {
-  const others = cards.filter((c) => c.id !== correctCard.id);
+/** The right card and up to three others, no two of which would read the same. */
+function getChoices(cards, correctCard, side) {
+  const shown = (c) => String(c[side]).normalize('NFKC').trim().toLowerCase();
+  const texts = new Map(shuffleArray(cards).map((c) => [shown(c), c]));
+  texts.delete(shown(correctCard));
+  const others = [...texts.values()];
   const picked = shuffleArray(others).slice(0, 3);
   return shuffleArray([...picked, correctCard]);
 }
@@ -27,15 +33,21 @@ export default function QuizMode() {
   const [score, setScore] = useState(0);
   const [missed, setMissed] = useState([]);
   const [done, setDone] = useState(false);
-  const [startTime] = useState(Date.now());
+  const [saving, setSaving] = useState(''); // '', 'saving', 'saved', or why it failed
+  const [savedAfterAll, setSavedAfterAll] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const startTime = useRef(Date.now());
   const [shuffled, setShuffled] = useState(true);
   const [reversed, setReversed] = useState(false);
   const [resumable, setResumable] = useState(null);
   const typedRef = useRef();
-  const restored = useRef(false);
+  const timer = useRef();
+  const stopTimer = () => clearTimeout(timer.current);
+  useEffect(() => stopTimer, []);
 
-  useEffect(() => {
-    getDeck(id).then((data) => {
+  const { status, retry, setMissing } = useLoad(id, async () => {
+    const data = await getDeck(id);
+    return () => {
       setDeckName(data.name);
       setAllCards(data.cards);
 
@@ -50,12 +62,13 @@ export default function QuizMode() {
         && typeof session.qIndex === 'number' && session.qIndex < questionIds.length;
 
       setResumable(canResume ? session : null);
-      restored.current = true;
-    });
-  }, [id]);
+    };
+  });
 
   useEffect(() => {
-    if (!restored.current || !mode) return;
+    if (status !== 'ready' || !mode) return;
+    // Kept until the result is on the server, so that a reload can still send it.
+    if (done && saving === 'saved') return clearSession('quiz', id);
     saveSession('quiz', id, {
       mode,
       questionIds: questions.map((c) => c.id),
@@ -64,11 +77,22 @@ export default function QuizMode() {
       missedIds: missed.map((c) => c.id),
       shuffled,
       reversed,
-      done,
+      answered,
+      selected,
+      done: false,
     });
-  }, [mode, questions, qIndex, score, missed, shuffled, reversed, done, id]);
+  }, [status, mode, questions, qIndex, score, missed, shuffled, reversed, answered, selected, done, saving, id]);
+
+  /** A question not yet answered. */
+  function freshQuestion() {
+    setAnswered(false);
+    setSelected(null);
+    setTypedAnswer('');
+    setCorrect(null);
+  }
 
   function startQuiz(selectedMode) {
+    stopTimer();
     clearSession('quiz', id);
     setQuestions(shuffled ? shuffleArray(allCards) : allCards);
     setMode(selectedMode);
@@ -76,78 +100,110 @@ export default function QuizMode() {
     setScore(0);
     setMissed([]);
     setDone(false);
-    setAnswered(false);
-    setSelected(null);
-    setTypedAnswer('');
+    setSaving('');
+    setSavedAfterAll(false);
+    startTime.current = Date.now();
+    freshQuestion();
     setResumable(null);
   }
 
   function resumeQuiz() {
     if (!resumable) return;
     const byId = new Map(allCards.map((c) => [c.id, c]));
-    setQuestions(resumable.questionIds.map((cardId) => byId.get(cardId)));
+    const resumed = resumable.questionIds.map((cardId) => byId.get(cardId));
+    // An answered question is not asked again: its score is already counted.
+    const next = resumable.qIndex + (resumable.answered ? 1 : 0);
+    setQuestions(resumed);
     setMode(resumable.mode);
-    setQIndex(resumable.qIndex);
+    setQIndex(Math.min(next, resumed.length - 1));
     setScore(resumable.score);
     setMissed(resumable.missedIds.map((cardId) => byId.get(cardId)));
     setShuffled(!!resumable.shuffled);
     setReversed(!!resumable.reversed);
     setDone(false);
-    setAnswered(false);
-    setSelected(null);
-    setTypedAnswer('');
-    setCorrect(null);
+    setSaving('');
+    setSavedAfterAll(false);
+    startTime.current = Date.now();
+    freshQuestion();
     setResumable(null);
+    if (next >= resumed.length) {
+      setAnswered(true);
+      finishQuiz(resumable.score, resumed.length, resumable.mode);
+    }
+  }
+
+  function leaveForMenu() {
+    stopTimer();
+    setMode(null);
+    freshQuestion();
+  }
+
+  /** Records the answer and, after a pause in which it is shown, goes on. */
+  function answer(isCorrect, pause) {
+    const nextScore = isCorrect ? score + 1 : score;
+    setAnswered(true);
+    setCorrect(isCorrect);
+    setScore(nextScore);
+    if (!isCorrect) setMissed((m) => [...m, questions[qIndex]]);
+    timer.current = setTimeout(() => advance(nextScore), pause);
   }
 
   function handleMCAnswer(choice) {
     if (answered) return;
-    const isCorrect = choice.id === questions[qIndex].id;
     setSelected(choice.id);
-    setAnswered(true);
-    setCorrect(isCorrect);
-    if (isCorrect) setScore(s => s + 1);
-    else setMissed(m => [...m, questions[qIndex]]);
-    setTimeout(() => advance(), 1400);
+    answer(choice.id === questions[qIndex].id, 1400);
   }
 
   function handleTypedAnswer(e) {
     e.preventDefault();
     if (answered) return;
     const target = reversed ? questions[qIndex].word : questions[qIndex].translation;
-    const isCorrect = checkAnswer(typedAnswer, target);
-    setAnswered(true);
-    setCorrect(isCorrect);
-    if (isCorrect) setScore(s => s + 1);
-    else setMissed(m => [...m, questions[qIndex]]);
-    setTimeout(() => advance(), 1600);
+    answer(checkAnswer(typedAnswer, target), 1600);
   }
 
-  function advance() {
+  function advance(nextScore) {
     if (qIndex + 1 >= questions.length) {
-      finishQuiz();
+      finishQuiz(nextScore, questions.length, mode);
     } else {
-      setQIndex(i => i + 1);
-      setAnswered(false);
-      setSelected(null);
-      setTypedAnswer('');
-      setCorrect(null);
-      setTimeout(() => typedRef.current?.focus(), 50);
+      setQIndex(qIndex + 1);
+      freshQuestion();
+      timer.current = setTimeout(() => typedRef.current?.focus(), 50);
     }
   }
 
-  async function finishQuiz() {
-    const finalScore = answered && correct ? score + 1 : score;
-    await saveQuizResult({ deck_id: Number(id), score: finalScore, total: questions.length, mode });
-    setDone(true);
-    clearSession('quiz', id);
+  async function finishQuiz(finalScore, total, quizMode, again = false) {
+    if (!again) {
+      setElapsed(Math.round((Date.now() - startTime.current) / 1000));
+      setDone(true);
+    }
+    setSaving('saving');
+    try {
+      await saveQuizResult({ deck_id: Number(id), score: finalScore, total, mode: quizMode });
+      setSaving('saved');
+      setSavedAfterAll(again);
+    } catch (e) {
+      if (e.response?.status === 404) {
+        clearSession('quiz', id);
+        return setMissing();
+      }
+      setSaving(reason(e));
+    }
   }
 
   const card = questions[qIndex];
   const choices = useMemo(() => {
     if (mode !== 'multiple_choice' || !card) return [];
-    return getChoices(allCards, card);
-  }, [mode, allCards, card]);
+    return getChoices(allCards, card, reversed ? 'word' : 'translation');
+  }, [mode, allCards, card, reversed]);
+
+  if (status !== 'ready') return <StudyStatus status={status} onRetry={retry} deckId={id} />;
+  if (!allCards.length) {
+    return (
+      <Notice title="No cards yet" actions={[['Back to Deck', () => navigate(`/decks/${id}`)]]}>
+        Add some cards to this deck to take a quiz.
+      </Notice>
+    );
+  }
 
   if (!mode) {
     return (
@@ -182,7 +238,11 @@ export default function QuizMode() {
             {resumable && (
               <button onClick={resumeQuiz} className="w-full py-4 rounded-2xl border-2 border-emerald-200 dark:border-emerald-800 hover:border-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-900/20 transition-all text-left px-5">
                 <div className="font-semibold text-emerald-700 dark:text-emerald-400">Continue Quiz</div>
-                <div className="text-sm text-emerald-500 dark:text-emerald-500 mt-0.5">Resume at question {resumable.qIndex + 1} of {resumable.questionIds.length}</div>
+                <div className="text-sm text-emerald-500 dark:text-emerald-500 mt-0.5">
+                  {resumable.qIndex + (resumable.answered ? 1 : 0) >= resumable.questionIds.length
+                    ? 'All questions answered: see your result'
+                    : `Resume at question ${resumable.qIndex + (resumable.answered ? 2 : 1)} of ${resumable.questionIds.length}`}
+                </div>
               </button>
             )}
             <button onClick={() => startQuiz('multiple_choice')} className="w-full py-4 rounded-2xl border-2 border-indigo-100 dark:border-indigo-800 hover:border-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-all text-left px-5">
@@ -200,7 +260,6 @@ export default function QuizMode() {
   }
 
   if (done) {
-    const elapsed = Math.round((Date.now() - startTime) / 1000);
     const mins = Math.floor(elapsed / 60);
     const secs = elapsed % 60;
     return (
@@ -224,6 +283,13 @@ export default function QuizMode() {
               </div>
             </div>
           )}
+          {saving && saving !== 'saving' && saving !== 'saved' && (
+            <p role="alert" className="mb-4 text-center text-sm text-red-500">
+              Your result was not saved. {saving}{' '}
+              <button onClick={() => finishQuiz(score, questions.length, mode, true)} className="underline">Try saving again</button>
+            </p>
+          )}
+          {savedAfterAll && <p role="status" className="mb-4 text-center text-sm text-emerald-600">Result saved.</p>}
           <div className="flex gap-3">
             <button onClick={() => navigate(`/decks/${id}`)} className="flex-1 py-2.5 rounded-xl border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 text-sm">Back to Deck</button>
             <button onClick={() => startQuiz(mode)} className="flex-1 py-2.5 rounded-xl bg-indigo-500 text-white hover:bg-indigo-600 text-sm font-medium">Retry</button>
@@ -237,7 +303,7 @@ export default function QuizMode() {
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex flex-col items-center py-10 px-4">
       <div className="w-full max-w-xl">
         <div className="flex items-center justify-between mb-6">
-          <button onClick={() => setMode(null)} className="text-sm text-indigo-500 hover:underline">← Change Mode</button>
+          <button onClick={leaveForMenu} className="text-sm text-indigo-500 hover:underline">← Change Mode</button>
           <h2 className="font-semibold text-gray-700 dark:text-gray-200">{deckName}</h2>
           <span className="text-sm text-gray-400 dark:text-gray-500">{score} correct</span>
         </div>

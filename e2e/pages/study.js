@@ -179,6 +179,8 @@ class QuizStudy extends Study {
   }
 
   retry() { return this.page.getByRole('button', { name: 'Retry' }).click(); }
+  saveAgain() { return this.page.getByRole('button', { name: 'Try saving again' }).click(); }
+  changeMode() { return this.page.getByRole('button', { name: /Change Mode/ }).click(); }
 }
 
 module.exports = { CardStudy, LearnStudy, QuizStudy, ReviewStudy };

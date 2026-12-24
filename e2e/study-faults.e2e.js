@@ -192,3 +192,121 @@ test.describe('spaced repetition', () => {
     await review.expectScreen('Deck not found');
   });
 });
+
+const FIVE = [['一', 'one'], ['二', 'two'], ['三', 'three'], ['四', 'four'], ['五', 'five']];
+const TRANSLATION = Object.fromEntries(FIVE);
+
+test.describe('quiz', () => {
+  /** Answers the question on screen, rightly or wrongly, and returns what was asked. */
+  async function answer(quiz, right = true) {
+    const word = await quiz.question();
+    if (right) await quiz.choose(TRANSLATION[word]);
+    else await quiz.choose((await quiz.choices()).find((text) => text !== TRANSLATION[word]));
+    return word;
+  }
+
+  /** The result requests that were sent. */
+  function results(page) {
+    const sent = [];
+    page.on('request', (request) => { if (request.url().endsWith('/api/sessions/quiz')) sent.push(request.postDataJSON()); });
+    return sent;
+  }
+
+  test('the saved result counts the last answer', async ({ page, api, quiz }) => {
+    const deck = await api.addDeck({ cards: FIVE });
+    await quiz.open(deck.id);
+    const sent = results(page);
+    await quiz.start('choice');
+    for (let i = 0; i < 5; i++) { await answer(quiz); await quiz.next(); }
+    await quiz.expectFinished(5, 5);
+    await expect.poll(() => sent.map((r) => [r.score, r.total])).toEqual([[5, 5]]);
+  });
+
+  test('a reload after answering continues with the next question', async ({ page, api, quiz }) => {
+    const deck = await api.addDeck({ cards: FIVE });
+    await quiz.open(deck.id);
+    const sent = results(page);
+    await quiz.start('choice');
+    const first = await answer(quiz);
+    await page.reload();
+    await quiz.continueQuiz();
+    await quiz.expectQuestion(2, 5);
+    expect(await quiz.question()).not.toBe(first);
+    for (let i = 1; i < 4; i++) { await answer(quiz); await quiz.next(); }
+    await answer(quiz);
+    await page.reload(); // after the last answer, before the result
+    await quiz.continueQuiz();
+    await quiz.expectFinished(5, 5);
+    await expect.poll(() => sent.map((r) => r.score)).toEqual([5]);
+    await page.reload();
+    await quiz.expectCanContinue(false);
+  });
+
+  test('a result that is not saved can be sent again, also after a reload', async ({ page, api, quiz }) => {
+    const deck = await api.addDeck({ cards: FIVE.slice(0, 4) });
+    await page.route('**/api/sessions/quiz', (route) => route.abort());
+    await quiz.open(deck.id);
+    await quiz.start('choice');
+    for (let i = 0; i < 4; i++) { await answer(quiz, i > 0); await quiz.next(); }
+    await quiz.expectFinished(3, 4);
+    await expect(quiz.problem()).toContainText('Your result was not saved.');
+
+    await page.reload();
+    await quiz.continueQuiz();
+    await quiz.expectFinished(3, 4);
+    await expect(quiz.problem()).toContainText('Your result was not saved.');
+    await page.unroute('**/api/sessions/quiz');
+    const sent = results(page);
+    await quiz.saveAgain();
+    await expect(quiz.note()).toHaveText('Result saved.');
+    expect(sent.map((r) => [r.score, r.total])).toEqual([[3, 4]]);
+    await page.reload();
+    await quiz.expectCanContinue(false);
+  });
+
+  test('leaving for the menu stops the pause before the next question', async ({ page, api, quiz }) => {
+    const deck = await api.addDeck({ cards: FIVE.slice(0, 1) });
+    const sent = results(page);
+    await quiz.open(deck.id);
+    await quiz.start('choice');
+    await answer(quiz);
+    await quiz.changeMode();
+    await quiz.next();
+    await quiz.start('choice');
+    await quiz.expectQuestion(1, 1);
+    await quiz.next();
+    await quiz.expectQuestion(1, 1); // the earlier pause does not finish this quiz
+    expect(sent).toEqual([]);
+  });
+
+  test('no two choices read the same', async ({ api, quiz }) => {
+    const deck = await api.addDeck({ cards: [['a', 'same'], ['b', 'same'], ['c', 'Same '], ['d', 'other'], ['e', 'third']] });
+    await quiz.open(deck.id);
+    await quiz.start('choice');
+    for (let i = 0; i < 5; i++) {
+      await quiz.expectQuestion(i + 1, 5);
+      const texts = (await quiz.choices()).map((t) => t.trim().toLowerCase());
+      expect(texts.length).toBeGreaterThan(1);
+      expect([...new Set(texts)]).toEqual(texts);
+      await quiz.choose((await quiz.choices())[0]);
+      await quiz.next();
+    }
+  });
+
+  test('loading, failed, deck missing and no cards are different screens', async ({ page, api, quiz }) => {
+    const deck = await api.addDeck();
+    const held = await hold(page, `**/api/decks/${deck.id}`);
+    await quiz.open(deck.id);
+    await expect(quiz.loading()).toBeVisible();
+    held.release();
+    await quiz.expectScreen('No cards yet');
+    await page.route(`**/api/decks/${deck.id}`, (route) => route.fulfill({ status: 500, json: { error: 'x' } }));
+    await page.reload();
+    await quiz.expectScreen('Could not load');
+    await page.unroute(`**/api/decks/${deck.id}`);
+    await quiz.retryButton().click();
+    await quiz.expectScreen('No cards yet');
+    await quiz.open(999999);
+    await quiz.expectScreen('Deck not found');
+  });
+});
